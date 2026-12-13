@@ -1,31 +1,39 @@
-export function App() {
+import { defaultApi, type TriageApi } from '@/api';
+import { AppHeader } from '@/components/AppHeader';
+import { NewTicketForm } from '@/components/NewTicketForm';
+import { TicketSidebar } from '@/components/TicketSidebar';
+import { TicketWorkspace } from '@/components/TicketWorkspace';
+import { useTriageSession } from '@/hooks/useTriageSession';
+
+export function App({ api = defaultApi }: { api?: TriageApi }) {
+  const session = useTriageSession(api);
+  const { state } = session;
+  const tickets = state.order.flatMap((id) => state.tickets[id] ?? []);
+  const active = state.activeId ? state.tickets[state.activeId] : undefined;
+
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3">
-          <h1 className="text-lg font-semibold tracking-tight">StrataTriage</h1>
-          <span className="text-sm text-slate-500">AI-assisted ticket triage</span>
-        </div>
-      </header>
-
-      <main className="mx-auto grid max-w-7xl gap-4 p-4 md:grid-cols-[280px_1fr]">
-        <aside
-          aria-label="Tickets"
-          className="rounded-lg border border-slate-200 bg-white p-4"
-        >
-          <h2 className="mb-2 text-sm font-medium uppercase tracking-wide text-slate-500">
-            Tickets
-          </h2>
-          <p className="text-sm text-slate-400">No tickets in this session yet.</p>
-        </aside>
-
-        <section className="rounded-lg border border-slate-200 bg-white p-4">
-          <h2 className="mb-2 text-base font-semibold">Submit a ticket</h2>
-          <p className="text-sm text-slate-500">
-            The ticket form, live triage stream and draft editor will live here.
-          </p>
-        </section>
-      </main>
+    <div className="flex h-dvh flex-col bg-muted/40">
+      <AppHeader />
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+        <TicketSidebar tickets={tickets} activeId={state.activeId} onSelect={session.select} />
+        <main className="min-w-0 flex-1 overflow-y-auto">
+          {active ? (
+            <TicketWorkspace
+              // Fresh local state (confirm spinner, errors) per ticket.
+              key={active.id}
+              ticket={active}
+              editedDraft={state.drafts[active.id]}
+              onCancel={session.cancel}
+              onRetry={() => session.retry(active.id)}
+              onEditDraft={(text) => session.editDraft(active.id, text)}
+              onResetDraft={() => session.resetDraft(active.id)}
+              onConfirm={(text) => session.confirm(active.id, text)}
+            />
+          ) : (
+            <NewTicketForm onSubmit={session.submit} busy={session.isBusy} submitError={state.submitError} />
+          )}
+        </main>
+      </div>
     </div>
   );
 }

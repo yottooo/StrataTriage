@@ -1,1 +1,19 @@
-prescreen-brief-yoan-bachev.md
+# private material
+/docs-internal
+
+# dependencies & build output
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# env / secrets
+.env
+.env.*
+!.env.example
+
+# misc
+*.log
+.DS_Store
+.vscode/
+.idea/

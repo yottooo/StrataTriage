@@ -17,7 +17,8 @@
     "build": "npm run build -w apps/web",
     "test": "npm run test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "eval": "npm run eval -w apps/api"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

@@ -87,3 +87,7 @@ export const ConfirmRequestSchema = z.object({
   finalResponse: z.string().trim().min(1, 'The reply cannot be empty').max(TICKET_LIMITS.finalResponseMax),
 });
 export type ConfirmRequest = z.infer<typeof ConfirmRequestSchema>;
+
+/** GET /api/tickets: newest first. Wrapped in an object so fields (e.g. paging) can be added later. */
+export const TicketListResponseSchema = z.object({ tickets: z.array(TicketSchema) });
+export type TicketListResponse = z.infer<typeof TicketListResponseSchema>;

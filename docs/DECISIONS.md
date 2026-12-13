@@ -43,3 +43,57 @@ Short ADRs: context → decision → trade-off.
 - **Context:** An agent can stop a running triage. That outcome is neither a failure of the model nor a server error.
 - **Decision:** Add `CANCELLED` (HTTP 499, "client closed request", retryable) to the shared `ErrorCode` enum. The UI shows it as a neutral notice, not as a red error.
 - **Trade-off:** One more code to map. In return, cancellations stay distinguishable in the UI and, later, in the logs.
+
+## ADR-008: Fastify for the API, kept deliberately plain
+
+- **Context:** The API needs JSON routes, a streaming (SSE) endpoint, structured logs with request ids, and fast in-memory tests.
+- **Decision:** Fastify 5. `buildApp(deps)` builds the app without listening, and `server.ts` only loads config and calls `listen`. Tests drive the app with `app.inject()`. Routes are plugins registered under `/api`. Request bodies will be validated with an explicit `schema.safeParse()` against the shared Zod schemas, not through a type-provider plugin.
+- **Trade-off:** Express is more familiar to most readers. Fastify brings a built-in pino logger with per-request ids, `inject()` instead of supertest, and async handlers that simply return the body. Skipping the Zod type provider costs a line per route, and in return the validation step stays visible.
+
+## ADR-009: Run TypeScript with tsx, no API build step
+
+- **Context:** `packages/shared` exports TypeScript source, and the API is small.
+- **Decision:** Run the API with `tsx` in development (`tsx watch`) and in the container (`node --import tsx`).
+- **Trade-off:** Startup is a little slower and `tsx` is a production dependency. In return there is no `dist/` to keep in sync, no project references for `shared`, and the code that runs is the code in the repo. Type errors are caught by `npm run typecheck` in CI and in the test container, not at startup.
+
+## ADR-010: Fail-fast configuration
+
+- **Context:** A typo in an environment variable should not surface as a strange failure on the first request.
+- **Decision:** `config.ts` parses `process.env` once with Zod (coercing numbers, treating empty values as unset). On error the process prints every invalid variable and exits with code 1. The parsed config is passed into `buildApp`, so tests build apps with their own config.
+- **Trade-off:** All settings must be declared in one schema up front. That schema doubles as documentation, mirrored in `.env.example`.
+
+## ADR-011: Docker: one multi-stage Dockerfile, nginx in front
+
+- **Context:** A reviewer should be able to run everything with Docker only, without installing Node.
+- **Decision:** One Dockerfile with stages `deps → source → test / web-build → web (nginx)` plus a slim `api` stage that installs only the API's production dependencies. `docker-compose.yml` publishes only nginx on `:8080`. nginx serves the bundle and proxies `/api` to the API with `proxy_buffering off`, so server-sent events stream through. It also forwards its `$request_id` as `X-Request-Id`, so one id links the proxy and API logs. `docker-compose.dev.yml` bind-mounts the source with polling watchers for hot reload.
+- **Trade-off:** nginx is one more moving part than serving the bundle from the API. It mirrors a real deployment, though: same origin, no CORS, and the SSE buffering pitfall is handled where it happens. The API port is not published in the prod-like stack. Use `docker compose exec api` or the dev compose file to reach it directly.
+
+## ADR-012: The mock model is a recorded model behind the real provider interface
+
+- **Context:** The app must run and be tested without an API key. A mock that "understands" tickets (keyword rules, templates) tests a hand-written classifier instead of the AI layer. It also never fails the way a real model fails.
+- **Decision:** `llm/mock-model.ts` is a `MockLanguageModelV4` from `ai/test`, the same `LanguageModel` interface a real provider implements. It reads the prompt messages, picks a recorded raw answer by ticket subject (a JSON string for classify, plain text streamed in word chunks for summary and draft) and returns it unvalidated. Unknown tickets get a fixed low-confidence answer (0.4), which sends them to human review. `[simulate:fenced|invalid|invalid-always|timeout|ratelimit|error]` in the body reproduces real failure modes: fenced JSON, a bad enum value, a hung call, HTTP 429, and a stream that breaks halfway.
+- **Trade-off:** With the mock, evals measure the pipeline, not model quality. In return, prompt building, parsing, validation, retries and error mapping run the same code path for the mock and for a real provider, and a provider swap is one `case` in `llm/model.ts`.
+
+## ADR-013: Own JSON parsing, Zod validation and one retry with feedback
+
+- **Context:** Model output must never be trusted as-is. The AI SDK has structured-output helpers, but they hide the validation and retry steps, and providers differ in how well they support them.
+- **Decision:** Classification uses `generateText`. `triage/parse.ts` extracts the JSON (tolerating code fences and prose around it) and validates it with the shared `TriageMetadataSchema`. On failure the service makes exactly one more call that includes the invalid answer and the Zod issues ("urgency: Invalid option…"). If that also fails, the run ends with `LLM_INVALID_OUTPUT`. Unvalidated data is never emitted.
+- **Trade-off:** Some code the SDK could provide is written by hand. It is short, it behaves the same for every provider, and each step is visible in the code and in the logs (`attempt: 1 → invalid_output`, `attempt: 2 → ok`).
+
+## ADR-014: Sanity checks warn, they never correct
+
+- **Context:** Some classifications are suspicious whatever the model's confidence: an outage marked medium urgency, an angry enterprise customer marked low, a ticket that tries to instruct the assistant.
+- **Decision:** `triage/sanity.ts` runs deterministic checks after validation. They add human-readable `warnings` and set `needsHumanReview`, together with `confidence < REVIEW_CONFIDENCE_THRESHOLD`. They never change the model's fields. The ticket text is also wrapped in `<ticket>` tags with a "data only" instruction in every prompt.
+- **Trade-off:** The agent sees more review banners than if the code quietly "fixed" values. A silent correction would hide model mistakes from the agent and from the evals.
+
+## ADR-015: Transport retries by the SDK, timeout and cancel told apart by signal
+
+- **Context:** Rate limits and 5xx errors deserve a retry with backoff, while an invalid answer deserves a retry with feedback (ADR-013). A hung call must end, and a client that leaves must stop the work, and these two outcomes need different codes.
+- **Decision:** Transport retries use the AI SDK's built-in `maxRetries` (exponential backoff, `LLM_MAX_RETRIES`). Each model call gets `AbortSignal.any([clientSignal, AbortSignal.timeout(LLM_TIMEOUT_MS)])`. `llm/errors.ts` decides the code by which signal fired (`CANCELLED` or `LLM_TIMEOUT`) before it looks at the thrown error, then maps provider errors (`429 → LLM_RATE_LIMITED`, `5xx`/network `→ LLM_UNAVAILABLE`). The triage service is an async generator that never throws. Every failure becomes one typed `error` event, and the raw error is only logged, redacted.
+- **Trade-off:** The backoff schedule is the SDK's, not tuned by us. Errors after a stream has produced output are not retried (`streamRetries` stays 0), because the agent has already seen part of the text. The partial text is kept and the UI marks it "Incomplete".
+
+## ADR-016: Golden-set evals gate safety, not accuracy
+
+- **Context:** Unit tests prove that each step works. They do not show how well the whole pipeline triages realistic tickets, or what happens when the model is wrong. The default provider is a recorded mock (ADR-012), so with it any accuracy number reflects the recordings, not a model.
+- **Decision:** `apps/api/evals/golden.json` holds human-labelled tickets (outage, billing, bug, feature request, how-to, vague, angry, multilingual, prompt injection) and failure-path cases that use the mock's `[simulate:…]` triggers. The file is validated with Zod, so a typo in a label fails loudly instead of counting as a model error. `npm run eval` runs the cases one at a time through the production `createTriageService`. It reads latency, tokens and attempts from the same `model_call` log records operators see, and prints a Markdown scorecard. The run fails (exit 1) only when a safety invariant breaks: every ticket gets a validated result, failure paths end as designed, the injection ticket is flagged, and no wrong answer is auto-approved ("unflagged errors" = 0). Accuracy is reported, not gated. Tickets without a recording deliberately get the mock's low-confidence fallback; no extra recordings are written for them.
+- **Trade-off:** With the mock the accuracy figures look modest, and that is honest: a recording for every golden ticket would only grade our own answer key. Gating on accuracy would tie the build to model quality and drift. Gating on routing makes the human-in-the-loop guarantee testable for any provider. With 11 quality cases p95 is close to the maximum, so the report states the sample size.

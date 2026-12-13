@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { ConfirmRequestSchema, StreamEventSchema, TicketInputSchema, TICKET_LIMITS } from './index';
+import {
+  ConfirmRequestSchema,
+  StreamEventSchema,
+  TicketInputSchema,
+  TicketListResponseSchema,
+  TICKET_LIMITS,
+} from './index';
 
 describe('TicketInputSchema', () => {
   it('accepts a minimal valid ticket and trims whitespace', () => {
@@ -43,5 +49,12 @@ describe('StreamEventSchema', () => {
   it('rejects an error event with an unknown code', () => {
     const event = { type: 'error', error: { code: 'BOOM', message: 'x', retryable: false } };
     expect(StreamEventSchema.safeParse(event).success).toBe(false);
+  });
+});
+
+describe('TicketListResponseSchema', () => {
+  it('accepts an empty list and rejects a bare array', () => {
+    expect(TicketListResponseSchema.parse({ tickets: [] })).toEqual({ tickets: [] });
+    expect(TicketListResponseSchema.safeParse([]).success).toBe(false);
   });
 });

@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { ApiErrorBodySchema, HealthResponseSchema } from '@strata/shared';
 import { buildApp } from './app';
 import { loadConfig } from './config';
+import { PROMPT_VERSION } from './triage/prompt';
 
 describe('api app', () => {
   let app: FastifyInstance;
@@ -13,12 +14,17 @@ describe('api app', () => {
     return app;
   }
 
-  it('GET /api/health reports status and the configured model', async () => {
+  it('GET /api/health reports status, the configured model and the prompt version', async () => {
     const res = await build().inject({ method: 'GET', url: '/api/health' });
 
     expect(res.statusCode).toBe(200);
     const body = HealthResponseSchema.parse(res.json());
-    expect(body).toEqual({ status: 'ok', provider: 'mock', model: 'mock-recorded' });
+    expect(body).toEqual({
+      status: 'ok',
+      provider: 'mock',
+      model: 'mock-recorded',
+      promptVersion: PROMPT_VERSION,
+    });
   });
 
   it('answers unknown routes with the typed NOT_FOUND error body', async () => {

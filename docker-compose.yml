@@ -11,7 +11,8 @@ services:
       LLM_TIMEOUT_MS: ${LLM_TIMEOUT_MS:-15000}
       LLM_MAX_RETRIES: ${LLM_MAX_RETRIES:-2}
       REVIEW_CONFIDENCE_THRESHOLD: ${REVIEW_CONFIDENCE_THRESHOLD:-0.6}
-    ports: ["3000:3000"]
+    # Not published: the browser reaches the API only through nginx on :8080 (same origin, no CORS).
+    expose: ["3000"]
     restart: unless-stopped
 
   web:
@@ -21,7 +22,15 @@ services:
       api: { condition: service_healthy }
     restart: unless-stopped
 
-  # One-off checks: `docker compose run --rm test`
+  # One-off checks: `docker compose run --rm test` and `docker compose run --rm eval`
   test:
     build: { context: ., target: test }
+    profiles: [tools]
+
+  eval:
+    build: { context: ., target: test }
+    command: ["npm", "run", "eval"]
+    environment:
+      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+      REVIEW_CONFIDENCE_THRESHOLD: ${REVIEW_CONFIDENCE_THRESHOLD:-0.6}
     profiles: [tools]

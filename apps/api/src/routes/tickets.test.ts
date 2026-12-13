@@ -33,6 +33,7 @@ function triageService(timeoutMs = 2_000) {
     timeoutMs,
     maxRetries: 0,
     reviewThreshold: 0.6,
+    crossCheck: true,
   });
 }
 

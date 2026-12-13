@@ -39,6 +39,11 @@ export interface RunEvalsOptions {
   /** Pipeline cases rely on the mock's `[simulate:…]` triggers; skip them for real providers. */
   includePipeline: boolean;
   onCaseDone?: (run: CaseRun) => void;
+  /**
+   * Pause between cases, so a free-tier tokens-per-minute limit is not hit mid-run and a 429 is not
+   * scored as a model failure. Latency is measured per case, so the pause does not skew it.
+   */
+  paceMs?: number;
 }
 
 /** Runs the cases one after another: no concurrency, so a real provider's rate limit is not the bottleneck. */
@@ -46,6 +51,7 @@ export async function runEvals(cases: readonly GoldenCase[], options: RunEvalsOp
   const runs: CaseRun[] = [];
   for (const c of cases) {
     if (c.kind === 'pipeline' && !options.includePipeline) continue;
+    if (runs.length > 0 && options.paceMs) await new Promise((resolve) => setTimeout(resolve, options.paceMs));
 
     const requestId = `eval-${c.id}`;
     const outcome: CaseOutcome = {

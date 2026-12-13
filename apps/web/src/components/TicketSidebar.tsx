@@ -64,7 +64,7 @@ export function TicketSidebar({ tickets, activeId, onSelect }: TicketSidebarProp
                           'Not classified'
                         )}
                       </span>
-                      <StatusBadge status={ticket.status} />
+                      <StatusBadge ticket={ticket} />
                     </div>
                   </button>
                 </li>

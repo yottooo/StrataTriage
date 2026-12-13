@@ -12,6 +12,7 @@
     "eval": "tsx evals/run.ts"
   },
   "dependencies": {
+    "@ai-sdk/groq": "^4.0.95",
     "@ai-sdk/provider": "^4.0.40",
     "@strata/shared": "^0.1.0",
     "ai": "^7.1.5",

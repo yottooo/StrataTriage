@@ -11,7 +11,8 @@ export interface Logger {
 
 export const silentLogger: Logger = { info: () => {}, warn: () => {} };
 
-export type ModelTask = 'classify' | 'summary' | 'draft';
+/** `cross_check` is an independent classification that verifies `classify` (two per ticket). */
+export type ModelTask = 'classify' | 'cross_check' | 'summary' | 'draft';
 
 /** One line per model call: metadata only. Ticket text never appears here. */
 export interface ModelCallRecord {

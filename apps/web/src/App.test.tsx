@@ -1,5 +1,6 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { vi } from 'vitest';
 import { createFakeApi } from '@/api/fake/fake-api';
 import { App } from './App';
 
@@ -111,5 +112,26 @@ describe('App', () => {
 
     expect(await screen.findByText('Triage cancelled')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /confirm reply/i })).not.toBeInTheDocument();
+    // Status stays `failed` in the contract; the badges say "Cancelled", not "Failed".
+    expect(screen.getAllByText('Cancelled').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Failed')).not.toBeInTheDocument();
+  });
+
+  it('lets the agent clear the plan back to "Not specified"', async () => {
+    const user = userEvent.setup();
+    const api = createFakeApi({ chunkDelayMs: 0, classifyDelayMs: 0 });
+    const triage = vi.spyOn(api, 'triage');
+    render(<App api={api} />);
+
+    await user.click(screen.getByRole('button', { name: 'Billing' }));
+    const plan = screen.getByRole('combobox', { name: /plan/i });
+    expect(plan).toHaveTextContent('Pro');
+
+    await user.click(plan);
+    await user.click(await screen.findByRole('option', { name: 'Not specified' }));
+    expect(plan).toHaveTextContent('Not specified');
+
+    await user.click(screen.getByRole('button', { name: /triage ticket/i }));
+    expect(triage).toHaveBeenCalledWith(expect.objectContaining({ customerTier: undefined }), expect.anything());
   });
 });

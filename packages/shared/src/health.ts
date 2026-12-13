@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const LLM_PROVIDERS = ['mock'] as const;
+export const LLM_PROVIDERS = ['mock', 'groq'] as const;
 export const LlmProviderSchema = z.enum(LLM_PROVIDERS);
 export type LlmProvider = z.infer<typeof LlmProviderSchema>;
 

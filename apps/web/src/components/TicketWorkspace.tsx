@@ -45,7 +45,7 @@ export function TicketWorkspace({
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <StatusBadge status={ticket.status} />
+          <StatusBadge ticket={ticket} />
           {ticket.status === 'streaming' && (
             <Button size="sm" variant="outline" onClick={onCancel}>
               <Square aria-hidden />

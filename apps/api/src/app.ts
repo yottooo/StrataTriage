@@ -54,5 +54,6 @@ function defaultTriageService(config: Config, app: FastifyInstance): TriageServi
     timeoutMs: config.LLM_TIMEOUT_MS,
     maxRetries: config.LLM_MAX_RETRIES,
     reviewThreshold: config.REVIEW_CONFIDENCE_THRESHOLD,
+    crossCheck: config.LLM_CROSS_CHECK,
   });
 }

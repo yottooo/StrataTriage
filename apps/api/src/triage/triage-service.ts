@@ -14,7 +14,7 @@ import {
   retryWithFeedback,
   summaryMessages,
 } from './prompt';
-import { assess } from './sanity';
+import { assess, type CrossCheck } from './sanity';
 
 /** The events the AI layer produces. The HTTP route (phase 4) adds `ticket` and `done` around them. */
 export type TriageEvent = Extract<StreamEvent, { type: 'metadata' | 'summary_delta' | 'draft_delta' | 'error' }>;
@@ -29,6 +29,8 @@ export interface TriageServiceDeps {
   /** Transport retries (429/5xx/network) with exponential backoff, done by the AI SDK. */
   maxRetries: number;
   reviewThreshold: number;
+  /** Run independent cross-check classifications and send the ticket to review on any disagreement. */
+  crossCheck: boolean;
 }
 
 export interface TriageRunOptions {
@@ -44,6 +46,15 @@ export interface TriageService {
 
 /** Classify attempts: the first one plus one retry with validation feedback. */
 export const MAX_CLASSIFY_ATTEMPTS = 2;
+
+/**
+ * The primary classification is deterministic (temperature 0). The cross-check samples at a
+ * higher temperature so that a label the model is unsure about can come out differently.
+ */
+const CLASSIFY_TEMPERATURE = 0;
+const CROSS_CHECK_TEMPERATURE = 0.7;
+/** Cross-checks per ticket: with the primary, three classifications in total. */
+export const CROSS_CHECK_SAMPLES = 2;
 
 /** A failure whose client-visible code is already decided and logged. */
 class TriageStepError extends Error {
@@ -111,17 +122,22 @@ export function createTriageService(deps: TriageServiceDeps): TriageService {
   }
 
   /** classify → parse → Zod; on invalid output, one retry that shows the model what was wrong. */
-  async function classify(input: TicketInput, run: TriageRunOptions): Promise<TriageMetadata> {
+  async function classify(
+    input: TicketInput,
+    run: TriageRunOptions,
+    task: 'classify' | 'cross_check' = 'classify',
+  ): Promise<TriageMetadata> {
     let messages: ModelMessage[] = classifyMessages(input);
+    const temperature = task === 'classify' ? CLASSIFY_TEMPERATURE : CROSS_CHECK_TEMPERATURE;
 
     for (let attempt = 1; ; attempt++) {
-      const callCtx = startCall('classify', attempt, run);
+      const callCtx = startCall(task, attempt, run);
       try {
         const result = await generateText({
           model,
           instructions: CLASSIFY_INSTRUCTIONS,
           messages,
-          temperature: 0,
+          temperature,
           abortSignal: callCtx.signal,
           maxRetries,
         });
@@ -139,9 +155,37 @@ export function createTriageService(deps: TriageServiceDeps): TriageService {
     }
   }
 
+  /**
+   * The primary classification plus, in parallel, the cross-checks, so the agent waits for the
+   * slowest call rather than all of them in turn. A cross-check never fails the run: if one errors,
+   * the result is marked "not fully verified". If the primary fails, the cross-checks are aborted.
+   */
+  async function classifyChecked(
+    input: TicketInput,
+    run: TriageRunOptions,
+  ): Promise<{ metadata: TriageMetadata; crossCheck: CrossCheck | undefined }> {
+    if (!deps.crossCheck) return { metadata: await classify(input, run), crossCheck: undefined };
+
+    const stopChecks = new AbortController();
+    const checkRun = { ...run, signal: AbortSignal.any([run.signal, stopChecks.signal]) };
+    const pending = Promise.all(
+      Array.from({ length: CROSS_CHECK_SAMPLES }, () => classify(input, checkRun, 'cross_check').catch(() => null)),
+    );
+    try {
+      const metadata = await classify(input, run);
+      const checks = await pending;
+      const results = checks.filter((c): c is TriageMetadata => c !== null);
+      return { metadata, crossCheck: { results, failed: results.length < checks.length } };
+    } catch (err) {
+      stopChecks.abort();
+      await pending;
+      throw err;
+    }
+  }
+
   /** Streams plain text from one model call. Errors inside the stream are surfaced, not swallowed. */
   async function* streamCall(
-    task: Exclude<ModelTask, 'classify'>,
+    task: 'summary' | 'draft',
     instructions: string,
     messages: ModelMessage[],
     run: TriageRunOptions,
@@ -176,8 +220,8 @@ export function createTriageService(deps: TriageServiceDeps): TriageService {
    */
   async function* triage(input: TicketInput, run: TriageRunOptions): AsyncGenerator<TriageEvent> {
     try {
-      const metadata = await classify(input, run);
-      yield { type: 'metadata', assessment: assess(input, metadata, deps.reviewThreshold) };
+      const { metadata, crossCheck } = await classifyChecked(input, run);
+      yield { type: 'metadata', assessment: assess(input, metadata, deps.reviewThreshold, crossCheck) };
 
       for await (const delta of streamCall('summary', SUMMARY_INSTRUCTIONS, summaryMessages(input), run)) {
         yield { type: 'summary_delta', delta };

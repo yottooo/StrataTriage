@@ -23,6 +23,8 @@ export const STATUS_STYLE: Record<TicketStatus, { label: string; badge: string }
   failed: { label: 'Failed', badge: 'border-red-200 bg-red-50 text-red-700' },
 };
 
+export const CANCELLED_STYLE = { label: 'Cancelled', badge: 'border-slate-200 bg-slate-50 text-slate-700' };
+
 export const CATEGORY_LABEL: Record<Category, string> = {
   outage: 'Outage',
   bug: 'Bug',

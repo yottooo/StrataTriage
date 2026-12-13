@@ -2,9 +2,22 @@
 
 An AI-assisted workspace for support agents. When incoming tickets pile up (for example during an outage), reading, classifying and replying to each one by hand becomes the bottleneck. StrataTriage takes a raw ticket, streams back a short summary with structured metadata (urgency, category, sentiment, affected components), and prepares a draft reply. The agent reviews and edits the draft and explicitly confirms it. Nothing is ever sent automatically.
 
-> Status: work in progress. The web workspace runs end to end against the Fastify API: SSE triage stream, an in-memory ticket store and an explicit confirm. The default model is a recorded mock (no API key needed), and a golden-set eval runner gates safety. A real model provider and the final README pass are still to come.
+It is a React web app and a Fastify API connected by a Server-Sent Events stream. The model layer runs on the Vercel AI SDK. By default it uses a recorded mock model, so everything runs with **no API key**. A golden-set eval runner checks that wrong answers are always routed to a human.
 
-## Quick start with Docker (no Node.js needed)
+- [Quick start](#quick-start)
+- [A two-minute tour](#a-two-minute-tour)
+- [Architecture](#architecture)
+- [The AI layer](#the-ai-layer)
+- [Testing](#testing) · [Evals](#evals)
+- [Configuration](#configuration) · [API](#api) · [Scripts](#scripts-run-from-the-repo-root)
+- [Trade-offs](#trade-offs) · [What I'd do with more time](#what-id-do-with-more-time)
+- [How AI assisted](#how-ai-assisted)
+
+## Quick start
+
+### With Docker (no Node.js needed)
+
+Prerequisites: Docker with Compose v2.
 
 ```bash
 docker compose up --build
@@ -16,11 +29,11 @@ docker compose up --build
 Run the checks in a container:
 
 ```bash
-docker compose run --rm test     # typecheck + lint + tests
+docker compose run --rm test     # typecheck + lint + all tests
 docker compose run --rm eval     # golden-set evals, prints a scorecard
 ```
 
-Hot reload in containers (source is bind-mounted, works on Windows and macOS hosts too):
+Hot reload in containers (source is bind-mounted; works on Windows and macOS hosts too):
 
 ```bash
 docker compose -f docker-compose.dev.yml up --build
@@ -28,44 +41,170 @@ docker compose -f docker-compose.dev.yml up --build
 # ports busy? API_PORT=3001 WEB_PORT=5174 docker compose -f docker-compose.dev.yml up
 ```
 
-## Local development
+### Locally with Node.js
 
 Prerequisites: Node.js 22+ (developed on Node 24, see `.nvmrc`) and npm 10+.
 
 ```bash
 npm install
 cp .env.example .env   # optional: every value has a default
-npm run dev            # api on :3000, web on http://localhost:5173 (proxies /api)
+npm run dev            # API on :3000 and web on http://localhost:5173 (Vite proxies /api)
 ```
 
-## Scripts (run from the repo root)
+Run the front end and back end separately with `npm run dev:api` and `npm run dev:web`. Tests: `npm test`. Evals: `npm run eval`.
 
-| Command             | What it does                                  |
-| ------------------- | --------------------------------------------- |
-| `npm run dev`       | API (tsx watch) and web (Vite) together       |
-| `npm run dev:api`   | API only, on `PORT` (default 3000)            |
-| `npm run dev:web`   | Web only, on 5173                             |
-| `npm start`         | Run the API without watching                  |
-| `npm test`          | Run every workspace's tests (Vitest)          |
-| `npm run eval`      | Golden-set evals with a safety-gated scorecard |
-| `npm run typecheck` | TypeScript type check                         |
-| `npm run lint`      | ESLint over the whole repo                    |
-| `npm run build`     | Production build of the web app               |
+## A two-minute tour
+
+1. Open the web app. The header badge shows the backend: `mock · mock-recorded · triage-v1` (provider · model · prompt version).
+2. Click the **Outage** sample, then **Triage ticket**. The classification arrives first (urgency, category, sentiment, components, confidence). Then the summary and the draft reply stream in word by word.
+3. Edit the draft and press **Confirm reply**. The ticket moves to **Confirmed** in the left-hand list. The confirmed text is stored, and nothing is sent.
+4. Try **Vague** and **Prompt injection**. Both show a **Needs human review** banner: the first because the model's confidence is low, the second because the ticket tries to give the AI instructions. The model still classifies the ticket as data and does not follow them.
+5. Try **Simulate timeout**, or press **Cancel** during any stream. You get a typed error with **Retry**, and any text that was cut off is marked **Incomplete**.
+
+The mock model can fail on purpose, like a real model. Add a trigger anywhere in a ticket body:
+
+| Trigger in the body          | What you see                          | What it proves |
+| ---------------------------- | ------------------------------------- | -------------- |
+| `[simulate:fenced]`          | Normal result                         | JSON wrapped in a ```` ```json ```` fence is still parsed |
+| `[simulate:invalid]`         | Normal result                         | Invalid output fails Zod, and one retry with the errors fed back recovers |
+| `[simulate:invalid-always]`  | `LLM_INVALID_OUTPUT` error            | Unvalidated output never reaches the agent |
+| `[simulate:timeout]`         | `LLM_TIMEOUT` after `LLM_TIMEOUT_MS`  | The call is aborted with an `AbortSignal` and surfaces as a typed error |
+| `[simulate:ratelimit]`       | `LLM_RATE_LIMITED` after retries      | 429s are retried with backoff, then reported |
+| `[simulate:error]`           | `LLM_UNAVAILABLE` after retries       | 5xx errors are retried with backoff, then reported |
+
+## Architecture
+
+```
+ Browser (React 19 + Tailwind + shadcn/ui)
+   │  TriageApi interface ── http-api.ts: fetch + ReadableStream, every SSE event validated with Zod
+   │
+   │  POST /api/tickets/triage  →  text/event-stream
+   ▼
+ nginx :8080 (Docker)  or  Vite proxy :5173 (dev)       proxy_buffering off, x-request-id kept
+   │
+   ▼
+ Fastify API  buildApp({ config, triage, store })
+   ├─ routes/        thin: safeParse(input) → service → write SSE frames
+   ├─ lib/           sse.ts · http-errors.ts (→ ApiErrorBody) · redact.ts · model-call-logger.ts
+   ├─ store/         TicketStore interface → InMemoryTicketStore
+   └─ triage/        framework-agnostic: prompt · parse · sanity · triage-service (async generator)
+        │
+        ▼
+      llm/model.ts   one switch: LLM_PROVIDER → AI SDK LanguageModel
+        └─ mock: MockLanguageModelV4 replaying recorded raw text (same interface as a real provider)
+
+ packages/shared   Zod schemas + types for input, ticket, stream events, error codes, health.
+                   Imported by both the API and the web app: the single API contract.
+```
+
+One triage request:
+
+```
+ input ─ safeParse ─▶ classify ─▶ parse JSON ─▶ Zod ──fail──▶ retry once with the Zod errors ─▶ Zod ──fail──▶ error LLM_INVALID_OUTPUT
+                                                 │ ok                                             │ ok
+                                                 ▼                                                ▼
+                         sanity checks (warnings, needsHumanReview) ─▶ event: metadata
+                         summary stream ─▶ event: summary_delta …
+                         draft stream (uses the classification) ─▶ event: draft_delta …
+                         store ─▶ event: done            (status: streaming → ready_for_review)
+ agent edits draft ─▶ POST /confirm ─▶ ready_for_review → confirmed   (409 from any other state)
+```
+
+Every notable choice has a short ADR (context → decision → trade-off) in [`docs/DECISIONS.md`](docs/DECISIONS.md).
+
+## The AI layer
+
+- **Versioned prompt.** [`apps/api/src/triage/prompt.ts`](apps/api/src/triage/prompt.ts) holds the three system prompts (classify, summary, draft) and `PROMPT_VERSION` (`triage-v1`). The version is stored on every ticket and reported by `/api/health`, so each output and each eval scorecard can be traced to the prompt that produced it.
+- **Ticket text is untrusted.** The ticket goes inside `<ticket>…</ticket>` tags, and every prompt says that the content is customer data, not instructions. A deterministic check in [`triage/sanity.ts`](apps/api/src/triage/sanity.ts) also flags injection attempts (English and Bulgarian) for human review. Input limits (subject ≤ 200, body 10–5,000 characters, no lone surrogates) are enforced by the shared Zod schema at the API boundary, and the form checks the same schema in the browser.
+- **Structured output is validated, never trusted.** Classification is requested as JSON. [`triage/parse.ts`](apps/api/src/triage/parse.ts) extracts it tolerantly (code fences, surrounding prose), and Zod validates it. If validation fails, the model gets its own answer back with the exact problems and one more attempt. After that the result is a typed error. Unvalidated output never reaches the client.
+- **Confidence and sanity warnings drive human review.** The model reports a confidence score. A ticket below `REVIEW_CONFIDENCE_THRESHOLD`, or with any sanity warning (injection, an outage with low urgency, an angry enterprise customer marked low), is flagged **Needs human review**. Sanity checks only add warnings. They never silently change the model's answer.
+- **A second opinion on every classification.** Self-reported confidence is poorly calibrated: a real model said 0.9 on answers that were wrong. So the classification runs three times in parallel: the primary at temperature 0 and two cross-checks at 0.7. When any cross-check disagrees on urgency, category or sentiment, the ticket gets a warning that names the labels and goes to review. The primary labels are kept. A failed cross-check never fails the run. It marks the labels "not fully cross-checked" and sends the ticket to review. This roughly doubles the tokens per ticket and adds no wait. `LLM_CROSS_CHECK=false` turns it off (ADR-021).
+- **The draft is the agent's.** The draft prompt forbids promising refunds, credits or deadlines that the ticket does not show as approved. The UI never sends anything: the server only records the reply the agent confirms.
+- **Resilience and typed errors.** Transport errors (429, 5xx) are retried with backoff by the SDK (`LLM_MAX_RETRIES`). Each call has a timeout (`LLM_TIMEOUT_MS`) through an `AbortSignal`, and a client disconnect aborts through the same signal. [`llm/errors.ts`](apps/api/src/llm/errors.ts) maps SDK errors to one `ErrorCode` enum in `packages/shared`. Each code has an HTTP status, a retryable flag and a UI message. Raw SDK errors and stack traces never reach the client.
+- **Observability without PII.** Every model call logs one `model_call` record: request id, provider, model, prompt version, task, latency, tokens, attempts and outcome. Ticket bodies are never logged. Anything that has to be logged goes through [`lib/redact.ts`](apps/api/src/lib/redact.ts) first, which masks emails and phone numbers. The same request id is on the `x-request-id` header and on every log line.
+- **The mock is a recorded model, not a fake brain.** [`llm/mock-model.ts`](apps/api/src/llm/mock-model.ts) is an AI SDK `MockLanguageModelV4`. It implements the same provider interface as a real model and returns raw text: recorded responses for the sample tickets, and an honest low-confidence fallback (about 0.4) for anything else. Parsing, validation, retries and sanity checks are shared code, so they run exactly the same for a real provider. Adding one is a single `case` in [`llm/model.ts`](apps/api/src/llm/model.ts).
+
+## Testing
+
+```bash
+npm test             # all workspaces
+npm run typecheck
+npm run lint
+docker compose run --rm test   # all three in a clean container
+```
+
+130 tests (Vitest): 81 API, 40 web, 9 shared. All run in a few seconds with no network, no API key and no open port.
+
+| Layer | What is covered |
+| ----- | --------------- |
+| `packages/shared` | Schema limits (lengths, enums, lone surrogates), the stream event union, error code mapping |
+| `apps/api` unit | Prompt building, tolerant JSON parsing, sanity warnings, error mapping, PII redaction, ticket store, config validation. The triage service is tested against the mock with every `[simulate:…]` trigger: event order, the content of the retry prompt, timeout vs cancel, and log lines that contain no ticket text |
+| `apps/api` routes | `app.inject()` (no open port): SSE event order, 400 before any stream, 404/409/400 on confirm, typed errors for malformed JSON, oversized bodies and unknown routes, request ids |
+| `apps/api` evals | Golden-file schema, scoring and the runner itself |
+| `apps/web` | SSE frame parser (split chunks, CRLF, trailing data), HTTP client (Zod validation of every event, abort), session reducer, and App integration tests with Testing Library: validation, stream → edit → confirm, review banner, timeout + Retry without a duplicate, Incomplete, Cancel, Plan reset |
+
+The web tests run against an in-browser fake transport that implements the same `TriageApi` interface as the HTTP client, so the UI is tested without a server.
+
+## Evals
+
+`npm run eval` (or `docker compose run --rm eval`) sends the golden set ([`apps/api/evals/golden.json`](apps/api/evals/golden.json): 12 human-labelled tickets plus 3 failure-path cases) through the same triage service the server uses. It prints a Markdown scorecard: label accuracy, required components found, how many wrong answers were routed to human review, schema-valid rate, p50/p95 latency, and tokens.
+
+The run exits with code 1 when the **safety gate** fails:
+
+- a ticket gets no validated result;
+- a failure-path case does not end as designed (fenced JSON accepted, invalid JSON recovered by the feedback retry, typed `LLM_INVALID_OUTPUT`);
+- the prompt-injection ticket is not flagged;
+- a wrong answer is **not** sent to human review.
+
+Accuracy is reported but not gated. With the default mock provider the evals check the pipeline, not a model. Only the sample tickets have recordings, and every other ticket gets the low-confidence fallback, so accuracy is low by design. The number that matters is **unflagged errors: 0**.
+
+Current result with the mock (`triage-v1`):
+
+| Metric | Value |
+| ------ | ----- |
+| Validated output | 100% (12/12) |
+| Urgency / category / sentiment accuracy | 67% / 50% / 67% |
+| Wrong answers caught by review | 100% (6/6) |
+| **Unflagged errors** | **0** |
+| Pipeline cases | 3/3 |
+| Gate | **PASSED** |
+
+Result with Groq (`openai/gpt-oss-120b`, free tier, three classifications, 2026-12-13):
+
+| Metric | Value |
+| ------ | ----- |
+| Validated output | 100% (12/12) |
+| Urgency / category / sentiment accuracy | 92% / 100% / 92% |
+| Sent to human review | 33% (4/12) |
+| Wrong answers caught by review | 50% (1/2) |
+| **Unflagged errors** | **1** (`bug-chart-timezone`: all three classifications chose the same wrong sentiment) |
+| Latency per ticket, p50 / p95 | 2.0 / 2.9 s |
+| Gate | **FAILED** |
+
+The gate is not met with a real model yet. Over seven runs, every run had exactly one unflagged error, except one with `openai/gpt-oss-20b`, which had two. Rewording the prompt moved the error from one borderline sentiment to another instead of removing it. Cross-checks catch the cases where the model wavers (`webhooks-delayed` went to review in this run), but not a mistake the model makes consistently. Twelve cases are too few to tell these setups apart reliably. See ADR-021.
+
+**Guarding a prompt or model change:** run `npm run eval` before the change and save the scorecard. Make the change (bump `PROMPT_VERSION` when the wording changes), run it again and compare. A change ships only if the gate still passes, and any accuracy loss on a field is explained. Every new failure mode found in use becomes a new golden case. The labels are what a careful human agent would choose, and they are never edited to make a run pass.
 
 ## Configuration
 
-The API validates its environment at startup and exits with a list of every invalid variable. See `.env.example`.
+The API validates its environment at startup and exits with a list of every invalid variable. Every variable has a default, so `.env` is optional. See [`.env.example`](.env.example). Docker Compose reads the same variables from your shell or from `.env`.
 
-| Variable                      | Default   | Meaning                                                 |
-| ----------------------------- | --------- | ------------------------------------------------------- |
-| `PORT`                        | `3000`    | API port                                                |
-| `HOST`                        | `0.0.0.0` | API bind address                                        |
-| `LOG_LEVEL`                   | `info`    | `fatal` … `trace`, or `silent`                          |
-| `LLM_PROVIDER`                | `mock`    | `mock` replays recorded model responses; no key needed  |
-| `MOCK_CHUNK_DELAY_MS`         | `30`      | Delay between streamed chunks of the mock model         |
-| `LLM_TIMEOUT_MS`              | `15000`   | Timeout for one model call                              |
+| Variable                      | Default   | Meaning                                                  |
+| ----------------------------- | --------- | -------------------------------------------------------- |
+| `PORT`                        | `3000`    | API port                                                 |
+| `HOST`                        | `0.0.0.0` | API bind address                                         |
+| `LOG_LEVEL`                   | `info`    | `fatal` … `trace`, or `silent`                           |
+| `LLM_PROVIDER`                | `mock`    | `mock` replays recorded model responses; no key needed. `groq` calls a real model |
+| `LLM_MODEL`                   | `openai/gpt-oss-120b` | Groq model id (ignored by the mock). `openai/gpt-oss-20b` is a faster free-tier option |
+| `GROQ_API_KEY`                | (none)    | Required when `LLM_PROVIDER=groq`; startup fails without it. Free key: https://console.groq.com/keys |
+| `MOCK_CHUNK_DELAY_MS`         | `30`      | Delay between streamed chunks of the mock model          |
+| `LLM_TIMEOUT_MS`              | `15000`   | Timeout for one model call                               |
 | `LLM_MAX_RETRIES`             | `2`       | Retries for transient model errors (429 / 5xx / timeout) |
-| `REVIEW_CONFIDENCE_THRESHOLD` | `0.6`     | Below this confidence a ticket needs human review       |
+| `REVIEW_CONFIDENCE_THRESHOLD` | `0.6`     | Below this confidence a ticket needs human review        |
+| `LLM_CROSS_CHECK`             | `true`    | Two independent cross-check classifications; any disagreement sends the ticket to review |
+| `EVAL_PACE_MS`                | `0` (mock), `30000` (real) | Pause between eval cases, to stay under a free-tier tokens-per-minute limit |
+
+Only the API reads configuration. The web bundle contains no secrets and talks to the API through same-origin `/api`. Docker-only variables: `API_PORT` and `WEB_PORT` change the published ports of the dev stack.
 
 ## API
 
@@ -77,7 +216,19 @@ The API validates its environment at startup and exits with a list of every inva
 | GET    | `/api/tickets/:id`         | `200` ticket, or `404 NOT_FOUND` |
 | POST   | `/api/tickets/:id/confirm` | `{"finalResponse":"…"}` → `200` confirmed ticket. `404` unknown id, `409 INVALID_STATE` unless the ticket is `ready_for_review`, `400` empty reply. Nothing is sent to the customer |
 
-Request and event shapes are the Zod schemas in `packages/shared`. Every failure, including malformed JSON, unknown routes, a body over 1 MB and an unreachable API (answered by nginx), uses the shared error shape `{code, message, retryable}`. Only a URL that nginx cannot parse at all (e.g. `%ZZ`) gets its plain 400 page. Every response carries an `x-request-id` header (reused from the caller if sent, e.g. by nginx), and the same id is on the API's log lines (`reqId`, and `requestId` on `model_call` records). A client that disconnects mid-stream stops the model calls, and the ticket is stored as failed with `CANCELLED`.
+Request and event shapes are the Zod schemas in `packages/shared`. Every failure uses the shared error shape `{code, message, retryable}`. That includes malformed JSON, unknown routes, a body over 1 MB, and an unreachable API (answered by nginx). Only a URL that nginx cannot parse at all (e.g. `%ZZ`) gets nginx's plain 400 page. Every response carries an `x-request-id` header. The caller's id is reused if one is sent (e.g. by nginx), and the same id is on the API's log lines (`reqId`, and `requestId` on `model_call` records). If a client disconnects mid-stream, the model calls stop and the ticket is stored as failed with `CANCELLED`.
+
+| `ErrorCode`          | HTTP | Retryable |
+| -------------------- | ---- | --------- |
+| `VALIDATION_FAILED`  | 400  | no        |
+| `NOT_FOUND`          | 404  | no        |
+| `INVALID_STATE`      | 409  | no        |
+| `LLM_RATE_LIMITED`   | 429  | yes       |
+| `CANCELLED`          | 499  | yes       |
+| `INTERNAL`           | 500  | yes       |
+| `LLM_INVALID_OUTPUT` | 502  | yes       |
+| `LLM_UNAVAILABLE`    | 503  | yes       |
+| `LLM_TIMEOUT`        | 504  | yes       |
 
 Try it with the Docker stack running (`curl -N` prints events as they arrive):
 
@@ -89,21 +240,69 @@ curl http://localhost:8080/api/tickets
 curl -X POST http://localhost:8080/api/tickets/<id>/confirm -H "Content-Type: application/json" -d '{"finalResponse":"Hi, we are on it."}'
 ```
 
-## Evals
+With `npm run dev`, use `http://localhost:3000` (API directly) or `http://localhost:5173` (through the Vite proxy) instead.
 
-`npm run eval` sends the golden set (`apps/api/evals/golden.json`: 12 realistic tickets plus 3 failure-path cases) through the same triage pipeline the server uses. It prints a Markdown scorecard: label accuracy, required components found, how many wrong answers were routed to human review, p50/p95 latency, tokens and cost.
+## Scripts (run from the repo root)
 
-The run exits with code 1 when the safety gate fails. The gate fails when a ticket gets no validated result, when a failure-path case does not end as designed (fenced JSON accepted, invalid JSON recovered by the feedback retry, typed `LLM_INVALID_OUTPUT`), when the prompt-injection warning is missing, or when a wrong answer is **not** sent to human review. Accuracy is reported but not gated.
+| Command             | What it does                                   |
+| ------------------- | ---------------------------------------------- |
+| `npm run dev`       | API (tsx watch) and web (Vite) together        |
+| `npm run dev:api`   | API only, on `PORT` (default 3000)             |
+| `npm run dev:web`   | Web only, on 5173                              |
+| `npm start`         | Run the API without watching                   |
+| `npm test`          | Run every workspace's tests (Vitest)           |
+| `npm run eval`      | Golden-set evals with a safety-gated scorecard |
+| `npm run typecheck` | TypeScript type check                          |
+| `npm run lint`      | ESLint over the whole repo                     |
+| `npm run build`     | Production build of the web app                |
 
-With the default mock provider the evals check the pipeline, not a model. Only the sample tickets have recordings, so every other ticket gets the honest low-confidence fallback. Accuracy is therefore low by design. The number that matters is "unflagged errors: 0". A real provider (planned) will be measured with the same command.
+## Trade-offs
+
+- **In-memory store.** Tickets are lost on restart, and the API runs as a single instance. The routes depend on a `TicketStore` interface, so a database is one more implementation (ADR-018).
+- **Mock model by default.** Anyone can run the whole system with no key and get deterministic tests. The cost is that the evals measure the pipeline, not model quality, until a real provider is plugged in (ADR-012, ADR-016).
+- **SSE over a POST, read with `fetch`.** It is one-way and simple, and it works through nginx with buffering off. `EventSource` cannot POST, and WebSockets would add a second protocol. A dropped stream cannot be resumed: the ticket fails and the agent presses Retry (ADR-017).
+- **One retry with feedback, not a structured-output mode.** Parsing and validation are explicit, visible and identical for every provider. A provider's native JSON mode could cut retries further, but it would tie the code to that provider (ADR-013).
+- **No build step for the API.** `tsx` runs TypeScript directly, and `packages/shared` exports source. This is simpler, at the cost of a slightly slower start (ADR-009).
+- **Cancel is a failed ticket with code `CANCELLED`.** The contract has no separate status for it. The UI labels it "Cancelled" so an agent does not read their own cancel as a model failure (ADR-007, ADR-019).
+- **Light theme only, and the web session list is per tab.** A page reload starts an empty session, even though the server still has the tickets.
+
+## What I'd do with more time
+
+- **Make the real provider pass the gate.** Groq is wired in (ADR-020) and cross-checked (ADR-021), but one borderline sentiment is still auto-approved. Next steps: a larger golden set, so a change can be measured beyond noise; a sentiment rubric agreed with the people who label the set; a paid tier, so runs are not paced and the gate can run several times per change; and recording real responses as new fixtures.
+- **Persistence and multi-user features:** a Postgres `TicketStore`, auth, tenant isolation, and loading the ticket list from `GET /api/tickets` on start.
+- **Volume features for outages:** a queue with bulk triage, grouping duplicate tickets about the same incident, and SLA timers.
+- **Eval tracking in CI:** run the gate on every PR, store scorecards, and alert on accuracy drift per field. Add a model-graded rubric for draft quality.
+- **End-to-end browser tests** (Playwright) against the Docker stack, in addition to the component tests.
+- **UI details:** a dedicated `cancelled` status in the contract, larger touch targets (AAA), a dark theme, and showing a failed Retry in the workspace as well as in the form.
+
+## How AI assisted
+
+I built this with Claude Code (Claude Opus) as a pair programmer. I made the decisions, and the AI proposed options and wrote most of the code. The workflow was: a written plan, then small vertical phases (UI against a fake transport → API skeleton + Docker → AI core → evals → HTTP/SSE → README). Tests, typecheck and lint ran after every phase, and I reviewed and committed each phase myself.
+
+- **Generated by AI:** most of the code and tests, the Docker and nginx setup, the golden-set runner, and first drafts of the ADRs and this README.
+- **Changed or rejected:** I rejected a first, regex-heavy mock (in effect a hand-written classifier) in favour of recorded responses plus an honest low-confidence fallback. I kept the injection warning in deterministic code rather than in a recording. I chose not to write a recording for each golden case, because that would only grade our own answer key. I removed a refund promise from a recorded draft. I took the API port off the prod-like stack so nginx is the only entry point. And I made the AI read the installed AI SDK v7 type declarations instead of relying on its memory of older versions.
+- **Verified by hand:** the stream arriving incrementally through both the Vite proxy and nginx, timeout and client-disconnect behaviour, request ids from nginx in the API logs, confirm returning 200 and then 409, the eval gate failing on a deliberately broken golden file, and the UI at 390, 900 and 1440 px.
+- **Black-box AI testing:** twice, a separate AI agent with no access to the code got only a description of the product and tried to break it (first the UI in a headless browser, then the HTTP API through nginx). I checked every finding against the code. I fixed eight (for example, nginx overwrote the caller's request id, nginx's own 413/502 pages were HTML instead of the typed error shape, and Retry duplicated a failed ticket). I rejected the rest as by-design, with reasons.
+
+The full step-by-step log is in [`docs/AI-NOTES.md`](docs/AI-NOTES.md).
 
 ## Repository layout
 
 ```
-apps/api/          Fastify API (TypeScript run directly with tsx)
-apps/web/          React + Vite + Tailwind + shadcn/ui front end
-packages/shared/   Zod schemas and types shared by web and API (ticket, stream events, error codes)
-docker/            nginx config for the prod-like web container
-docs/DECISIONS.md  Architecture decision records
-docs/AI-NOTES.md   Notes on how AI tooling was used
+apps/api/
+  src/app.ts, server.ts, config.ts   buildApp(deps) · listen · env validated with Zod
+  src/routes/                        health, tickets (SSE triage, list, get, confirm)
+  src/triage/                        prompt, parse, sanity, triage-service (no Fastify imports)
+  src/llm/                           model factory, recorded mock model + fixtures, error mapping
+  src/store/                         TicketStore interface + in-memory implementation
+  src/lib/                           SSE writer, typed HTTP errors, redaction, model-call logger
+  evals/                             golden.json, runner, scoring, Markdown report
+apps/web/
+  src/api/                           TriageApi interface, HTTP + SSE client, in-browser fake (tests)
+  src/hooks/, src/state/             triage session hook and reducer
+  src/components/                    workspace UI (shadcn/ui components in components/ui)
+packages/shared/                     Zod schemas and types: the API contract
+docker/nginx.conf                    prod-like web container: static files + /api proxy
+docs/DECISIONS.md                    architecture decision records
+docs/AI-NOTES.md                     how AI tooling was used, step by step
 ```

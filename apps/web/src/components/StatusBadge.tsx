@@ -1,8 +1,8 @@
-import type { TicketStatus } from '@strata/shared';
-import { CheckCircle2, CircleAlert, Loader2, PencilLine } from 'lucide-react';
+import type { Ticket } from '@strata/shared';
+import { Ban, CheckCircle2, CircleAlert, Loader2, PencilLine } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
-import { STATUS_STYLE } from './labels';
+import { CANCELLED_STYLE, STATUS_STYLE } from './labels';
 
 const ICONS = {
   streaming: Loader2,
@@ -11,12 +11,21 @@ const ICONS = {
   failed: CircleAlert,
 } as const;
 
-export function StatusBadge({ status, className }: { status: TicketStatus; className?: string }) {
-  const Icon = ICONS[status];
-  const style = STATUS_STYLE[status];
+// The contract keeps a cancelled ticket as `failed` with error code CANCELLED (ADR-007).
+// Only the label differs, so the agent does not read their own cancel as a model failure.
+export function StatusBadge({
+  ticket,
+  className,
+}: {
+  ticket: Pick<Ticket, 'status' | 'error'>;
+  className?: string;
+}) {
+  const cancelled = ticket.status === 'failed' && ticket.error?.code === 'CANCELLED';
+  const Icon = cancelled ? Ban : ICONS[ticket.status];
+  const style = cancelled ? CANCELLED_STYLE : STATUS_STYLE[ticket.status];
   return (
     <Badge variant="outline" className={cn(style.badge, className)}>
-      <Icon className={cn(status === 'streaming' && 'animate-spin')} aria-hidden />
+      <Icon className={cn(ticket.status === 'streaming' && 'animate-spin')} aria-hidden />
       {style.label}
     </Badge>
   );

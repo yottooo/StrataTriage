@@ -18,7 +18,9 @@ import { Textarea } from '@/components/ui/textarea';
 import { SAMPLE_TICKETS } from '@/samples';
 import { TIER_LABEL } from './labels';
 
-type FieldErrors = Partial<Record<keyof TicketInput, string>>;
+const NO_TIER = 'none';
+
+type FieldErrors =Partial<Record<keyof TicketInput, string>>;
 
 interface NewTicketFormProps {
   onSubmit: (input: TicketInput) => void;
@@ -149,14 +151,16 @@ export function NewTicketForm({ onSubmit, busy, submitError }: NewTicketFormProp
               <Label htmlFor="customerTier">
                 Plan <span className="font-normal text-muted-foreground">(optional)</span>
               </Label>
+              {/* Radix forbids an item with value "", so "Not specified" uses a sentinel mapped to undefined. */}
               <Select
-                value={customerTier ?? ''}
-                onValueChange={(value) => setCustomerTier(value as CustomerTier)}
+                value={customerTier ?? NO_TIER}
+                onValueChange={(value) => setCustomerTier(value === NO_TIER ? undefined : (value as CustomerTier))}
               >
                 <SelectTrigger id="customerTier" className="w-full">
-                  <SelectValue placeholder="Not specified" />
+                  <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
+                  <SelectItem value={NO_TIER}>Not specified</SelectItem>
                   {CUSTOMER_TIERS.map((tier) => (
                     <SelectItem key={tier} value={tier}>
                       {TIER_LABEL[tier]}

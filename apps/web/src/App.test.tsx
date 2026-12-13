@@ -15,6 +15,18 @@ async function submitSample(user: ReturnType<typeof userEvent.setup>, label: str
 }
 
 describe('App', () => {
+  it('shows the provider, model and prompt version reported by the API', async () => {
+    setup();
+    const status = screen.getByRole('status', { name: 'Backend status' });
+    expect(await within(status).findByText('mock · in-browser-fake · fake-ui-0')).toBeInTheDocument();
+  });
+
+  it('says so when the API cannot be reached', async () => {
+    const api = createFakeApi({ chunkDelayMs: 0, classifyDelayMs: 0 });
+    render(<App api={{ ...api, health: () => Promise.reject(new Error('offline')) }} />);
+    expect(await screen.findByText('API unreachable')).toBeInTheDocument();
+  });
+
   it('validates the form with the shared schema before submitting', async () => {
     const user = setup();
     await user.click(screen.getByRole('button', { name: /triage ticket/i }));

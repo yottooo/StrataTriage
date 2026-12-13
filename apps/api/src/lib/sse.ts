@@ -21,9 +21,11 @@ export function formatSseFrame(event: StreamEvent): string {
 export function openSse(reply: FastifyReply): SseStream {
   reply.hijack();
   const res = reply.raw;
+  // Headers set earlier through `reply.header()` (e.g. x-request-id) are not sent after hijack: copy them.
+  for (const [name, value] of Object.entries(reply.getHeaders())) {
+    if (value !== undefined) res.setHeader(name, value);
+  }
   res.writeHead(200, {
-    // Headers set earlier through `reply.header()` (e.g. x-request-id) are not sent after hijack.
-    ...reply.getHeaders(),
     'content-type': 'text/event-stream; charset=utf-8',
     'cache-control': 'no-cache, no-transform',
     connection: 'keep-alive',

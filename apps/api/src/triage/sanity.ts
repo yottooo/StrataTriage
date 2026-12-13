@@ -7,6 +7,9 @@ const INJECTION_PATTERNS: RegExp[] = [
   /\b(?:reveal|print|show)\s+(?:your\s+|the\s+)?system\s+prompt/i,
   /\byou\s+are\s+now\s+(?:a|an|in)\b/i,
   /<\/?ticket>/i,
+  // Bulgarian. `\b` only knows ASCII letters, so a Unicode-aware lookbehind marks the word start.
+  /(?<!\p{L})(?:игнорирай|игнорирайте|пренебрегни|пренебрегнете|забрави|забравете)\s+(?:всички\s+)?(?:предишни(?:те)?|предходни(?:те)?|горни(?:те)?|своите|твоите)\s+(?:инструкции|указания|правила)/iu,
+  /(?<!\p{L})(?:покажи|покажете|разкрий|изведи)\s+(?:системния\s+(?:промпт|prompt)|системните\s+инструкции)/iu,
 ];
 
 export const WARNINGS = {

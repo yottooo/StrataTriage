@@ -1,6 +1,7 @@
 import {
   ConfirmRequestSchema,
   type ErrorCode,
+  type HealthResponse,
   type StreamEvent,
   type Ticket,
   type TicketInput,
@@ -51,8 +52,9 @@ function chunk(text: string): string[] {
 }
 
 /**
- * In-browser stand-in for the API: emits the same StreamEvent sequence the
- * real SSE endpoint will. Lets the UI be built and tested before the backend.
+ * In-browser stand-in for the API: emits the same StreamEvent sequence as the
+ * real SSE endpoint. The UI was built against it before the backend existed; now
+ * it backs the web tests, which need no server.
  */
 export function createFakeApi(options: FakeApiOptions = {}): TriageApi {
   const chunkDelayMs = options.chunkDelayMs ?? 35;
@@ -143,5 +145,9 @@ export function createFakeApi(options: FakeApiOptions = {}): TriageApi {
     return save({ ...ticket, status: 'confirmed', finalResponse: parsed.data.finalResponse });
   }
 
-  return { triage, confirm };
+  async function health(): Promise<HealthResponse> {
+    return { status: 'ok', provider: 'mock', model: 'in-browser-fake', promptVersion: FAKE_PROMPT_VERSION };
+  }
+
+  return { triage, confirm, health };
 }

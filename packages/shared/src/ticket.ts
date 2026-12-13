@@ -33,15 +33,25 @@ export const TICKET_LIMITS = {
   finalResponseMax: 5000,
 } as const;
 
+/**
+ * Lone UTF-16 surrogates are allowed in a JS string and in JSON ("\ud800") but are not valid
+ * Unicode: they cannot be encoded as UTF-8 and break model providers, logs and databases downstream.
+ * With the `u` flag, \p{Surrogate} matches only unpaired halves, so emoji still pass.
+ */
+const LONE_SURROGATE = /\p{Surrogate}/u;
+const wellFormed = (value: string) => !LONE_SURROGATE.test(value);
+const MALFORMED = { message: 'Contains invalid characters' };
+
 /** What an agent submits. Enforced at the API boundary and in the form. */
 export const TicketInputSchema = z.object({
-  subject: z.string().trim().min(1, 'Subject is required').max(TICKET_LIMITS.subjectMax),
+  subject: z.string().trim().min(1, 'Subject is required').max(TICKET_LIMITS.subjectMax).refine(wellFormed, MALFORMED),
   body: z
     .string()
     .trim()
     .min(TICKET_LIMITS.bodyMin, `Describe the issue in at least ${TICKET_LIMITS.bodyMin} characters`)
-    .max(TICKET_LIMITS.bodyMax),
-  customerName: z.string().trim().max(TICKET_LIMITS.customerNameMax).optional(),
+    .max(TICKET_LIMITS.bodyMax)
+    .refine(wellFormed, MALFORMED),
+  customerName: z.string().trim().max(TICKET_LIMITS.customerNameMax).refine(wellFormed, MALFORMED).optional(),
   customerTier: CustomerTierSchema.optional(),
 });
 export type TicketInput = z.infer<typeof TicketInputSchema>;
@@ -84,7 +94,12 @@ export const TicketSchema = z.object({
 export type Ticket = z.infer<typeof TicketSchema>;
 
 export const ConfirmRequestSchema = z.object({
-  finalResponse: z.string().trim().min(1, 'The reply cannot be empty').max(TICKET_LIMITS.finalResponseMax),
+  finalResponse: z
+    .string()
+    .trim()
+    .min(1, 'The reply cannot be empty')
+    .max(TICKET_LIMITS.finalResponseMax)
+    .refine(wellFormed, MALFORMED),
 });
 export type ConfirmRequest = z.infer<typeof ConfirmRequestSchema>;
 

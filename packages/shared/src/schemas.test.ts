@@ -31,6 +31,17 @@ describe('TicketInputSchema', () => {
   });
 });
 
+describe('well-formed Unicode', () => {
+  it('rejects lone surrogates but accepts emoji and Cyrillic', () => {
+    const lone = TicketInputSchema.safeParse({ subject: 'a\ud800b', body: 'Long enough body' });
+    expect(lone.error?.issues[0]).toMatchObject({ path: ['subject'], message: 'Contains invalid characters' });
+    expect(TicketInputSchema.safeParse({ subject: 'Hi', body: 'Body with \udfff inside' }).success).toBe(false);
+    expect(ConfirmRequestSchema.safeParse({ finalResponse: 'Reply \ud83d' }).success).toBe(false);
+
+    expect(TicketInputSchema.safeParse({ subject: 'Вход 🔒', body: 'Не мога да вляза 😡 от вчера' }).success).toBe(true);
+  });
+});
+
 describe('ConfirmRequestSchema', () => {
   it('rejects a whitespace-only reply', () => {
     expect(ConfirmRequestSchema.safeParse({ finalResponse: '   ' }).success).toBe(false);

@@ -2,10 +2,11 @@ import type { FastifyPluginAsync } from 'fastify';
 import {
   ConfirmRequestSchema,
   TicketInputSchema,
-  type Ticket,
   type TicketListResponse,
 } from '@strata/shared';
 import { sendError } from '../lib/http-errors';
+import { redact } from '../lib/redact';
+import { errorBody } from '../llm/errors';
 import { openSse } from '../lib/sse';
 import type { TicketStore } from '../store/ticket-store';
 import type { TriageService } from '../triage/triage-service';
@@ -45,28 +46,37 @@ export const ticketRoutes: FastifyPluginAsync<TicketRoutesOptions> = async (app,
 
     sse.send({ type: 'ticket', ticket });
     let failed = false;
-    for await (const event of triage.triage(parsed.data, { signal: controller.signal, requestId: request.id })) {
-      switch (event.type) {
-        case 'metadata':
-          ticket = store.update(ticket.id, { assessment: event.assessment });
-          break;
-        case 'summary_delta':
-          ticket = store.update(ticket.id, { summary: ticket.summary + event.delta });
-          break;
-        case 'draft_delta':
-          ticket = store.update(ticket.id, { draftResponse: ticket.draftResponse + event.delta });
-          break;
-        case 'error':
-          failed = true;
-          ticket = store.update(ticket.id, { status: 'failed', error: event.error });
-          break;
+    try {
+      for await (const event of triage.triage(parsed.data, { signal: controller.signal, requestId: request.id })) {
+        switch (event.type) {
+          case 'metadata':
+            ticket = store.update(ticket.id, { assessment: event.assessment });
+            break;
+          case 'summary_delta':
+            ticket = store.update(ticket.id, { summary: ticket.summary + event.delta });
+            break;
+          case 'draft_delta':
+            ticket = store.update(ticket.id, { draftResponse: ticket.draftResponse + event.delta });
+            break;
+          case 'error':
+            failed = true;
+            ticket = store.update(ticket.id, { status: 'failed', error: event.error });
+            break;
+        }
+        sse.send(event);
       }
-      sse.send(event);
-    }
 
-    if (!failed) {
-      ticket = store.update(ticket.id, { status: 'ready_for_review' });
-      sse.send({ type: 'done', ticket });
+      if (!failed) {
+        ticket = store.update(ticket.id, { status: 'ready_for_review' });
+        sse.send({ type: 'done', ticket });
+      }
+    } catch (err) {
+      // After hijack() Fastify's error handler can no longer answer, so a bug here is
+      // turned into the same typed error event the service would send.
+      request.log.error({ event: 'triage_stream_failed', error: redact(err instanceof Error ? err.message : String(err)) });
+      const error = errorBody('INTERNAL');
+      ticket = store.update(ticket.id, { status: 'failed', error });
+      sse.send({ type: 'error', error });
     }
     request.log.info({ event: 'triage_finished', ticketId: ticket.id, status: ticket.status, code: ticket.error?.code });
     sse.end();
@@ -80,7 +90,7 @@ export const ticketRoutes: FastifyPluginAsync<TicketRoutesOptions> = async (app,
   });
 
   /** The agent's explicit approval. It only records the final reply: nothing is sent automatically. */
-  app.post<{ Params: { id: string } }>('/tickets/:id/confirm', async (request, reply): Promise<Ticket> => {
+  app.post<{ Params: { id: string } }>('/tickets/:id/confirm', async (request, reply) => {
     const ticket = store.get(request.params.id);
     if (!ticket) return sendError(reply, 'NOT_FOUND', 'Ticket not found.');
     if (ticket.status !== 'ready_for_review') {

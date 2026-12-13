@@ -1,7 +1,7 @@
-import { createFakeApi } from './fake/fake-api';
+import { createHttpApi } from './http-api';
 import type { TriageApi } from './triage-api';
 
-// Interim: the in-browser fake stands in until the HTTP + SSE client exists.
-export const defaultApi: TriageApi = createFakeApi();
+// The real backend over HTTP + SSE. Tests pass the in-browser fake to <App api={…}> instead.
+export const defaultApi: TriageApi = createHttpApi();
 
 export { ApiError, errorBody, type TriageApi } from './triage-api';

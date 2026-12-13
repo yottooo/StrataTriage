@@ -15,11 +15,11 @@ export function useTriageSession(api: TriageApi) {
   useEffect(() => () => abortRef.current?.abort(), []);
 
   const submit = useCallback(
-    async (input: TicketInput) => {
+    async (input: TicketInput, replaces?: string) => {
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
-      dispatch({ type: 'submit_started' });
+      dispatch({ type: 'submit_started', replaces });
 
       let ticketId: string | null = null;
       try {
@@ -67,7 +67,7 @@ export function useTriageSession(api: TriageApi) {
       confirm,
       retry: (ticketId: string) => {
         const ticket = state.tickets[ticketId];
-        if (ticket) void submit(ticket.input);
+        if (ticket) void submit(ticket.input, ticketId);
       },
       editDraft: (ticketId: string, text: string) => dispatch({ type: 'draft_edited', ticketId, text }),
       resetDraft: (ticketId: string) => dispatch({ type: 'draft_reset', ticketId }),

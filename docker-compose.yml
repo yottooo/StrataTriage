@@ -1,0 +1,27 @@
+# Production-like stack: `docker compose up --build`, then open http://localhost:8080
+services:
+  api:
+    build: { context: ., target: api }
+    environment:
+      PORT: 3000
+      HOST: 0.0.0.0
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+      MOCK_CHUNK_DELAY_MS: ${MOCK_CHUNK_DELAY_MS:-30}
+      LLM_TIMEOUT_MS: ${LLM_TIMEOUT_MS:-15000}
+      LLM_MAX_RETRIES: ${LLM_MAX_RETRIES:-2}
+      REVIEW_CONFIDENCE_THRESHOLD: ${REVIEW_CONFIDENCE_THRESHOLD:-0.6}
+    ports: ["3000:3000"]
+    restart: unless-stopped
+
+  web:
+    build: { context: ., target: web }
+    ports: ["8080:80"]
+    depends_on:
+      api: { condition: service_healthy }
+    restart: unless-stopped
+
+  # One-off checks: `docker compose run --rm test`
+  test:
+    build: { context: ., target: test }
+    profiles: [tools]

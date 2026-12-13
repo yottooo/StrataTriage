@@ -5,6 +5,7 @@ import { ApiError } from '@/api';
 import { Button } from '@/components/ui/button';
 import { Card, CardAction, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Textarea } from '@/components/ui/textarea';
+import { IncompleteBadge } from './IncompleteBadge';
 import { formatTime } from './labels';
 
 interface DraftEditorProps {
@@ -63,9 +64,13 @@ export function DraftEditor({ ticket, editedDraft, onEdit, onReset, onConfirm }:
         <CardTitle className="text-sm">
           <label htmlFor={`draft-${ticket.id}`}>Draft reply</label>
         </CardTitle>
-        <CardAction className="text-xs text-muted-foreground">
-          {drafting ? 'AI is drafting…' : edited ? 'Edited by you' : reviewable ? 'AI draft' : null}
-        </CardAction>
+        {ticket.status === 'failed' ? (
+          <IncompleteBadge />
+        ) : (
+          <CardAction className="text-xs text-muted-foreground">
+            {drafting ? 'AI is drafting…' : edited ? 'Edited by you' : reviewable ? 'AI draft' : null}
+          </CardAction>
+        )}
       </CardHeader>
       <CardContent>
         <Textarea

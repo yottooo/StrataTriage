@@ -80,6 +80,33 @@ describe('sessionReducer', () => {
     expect(reset.drafts).not.toHaveProperty('t1');
   });
 
+  it('replaces a failed ticket on retry instead of duplicating it', () => {
+    const error = { code: 'LLM_TIMEOUT' as const, message: 'Too slow', retryable: true };
+    const retried = { ...ticket, id: 't2' };
+    const state = run([
+      { type: 'event', ticketId: 't1', event: { type: 'ticket', ticket } },
+      { type: 'event', ticketId: 't1', event: { type: 'error', error } },
+      { type: 'draft_edited', ticketId: 't1', text: 'stale' },
+      { type: 'submit_started', replaces: 't1' },
+      { type: 'event', ticketId: 't2', event: { type: 'ticket', ticket: retried } },
+    ]);
+    expect(state.order).toEqual(['t2']);
+    expect(state.tickets).not.toHaveProperty('t1');
+    expect(state.drafts).not.toHaveProperty('t1');
+    expect(state).toMatchObject({ activeId: 't2', replacing: null });
+  });
+
+  it('keeps the failed ticket when the retry fails before creating a new one', () => {
+    const error = { code: 'LLM_UNAVAILABLE' as const, message: 'Down', retryable: true };
+    const state = run([
+      { type: 'event', ticketId: 't1', event: { type: 'ticket', ticket } },
+      { type: 'submit_started', replaces: 't1' },
+      { type: 'submit_failed', error },
+    ]);
+    expect(state.order).toEqual(['t1']);
+    expect(state.replacing).toBeNull();
+  });
+
   it('records an error raised before any ticket exists', () => {
     const error = { code: 'VALIDATION_FAILED' as const, message: 'Bad input', retryable: false };
     const state = run([{ type: 'submit_started' }, { type: 'submit_failed', error }]);

@@ -57,13 +57,38 @@ describe('App', () => {
     expect(screen.getByText(/possible prompt injection/i)).toBeInTheDocument();
   });
 
-  it('shows a typed error with Retry when the model times out', async () => {
+  it('shows a typed error with Retry when the model times out, above the classification', async () => {
     const user = setup();
     await submitSample(user, 'Simulate timeout');
 
-    expect(await screen.findByText('Triage failed')).toBeInTheDocument();
+    const alert = (await screen.findByText('Triage failed')).closest('[role="alert"]');
     expect(screen.getByText('(LLM_TIMEOUT)')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument();
+    // The failure must come first in the DOM, so it is the first thing seen on narrow screens too.
+    const triage = screen.getByRole('region', { name: 'Triage' });
+    expect(alert?.compareDocumentPosition(triage)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it('replaces the failed ticket on Retry instead of adding a duplicate', async () => {
+    const user = setup({ chunkDelayMs: 0, classifyDelayMs: 30 });
+    await submitSample(user, 'Simulate timeout');
+    await user.click(await screen.findByRole('button', { name: /retry/i }));
+
+    // The retry streams again (Triaging), then fails again with the same marker.
+    expect((await screen.findAllByText('Triaging')).length).toBeGreaterThan(0);
+    expect(await screen.findByText('Triage failed')).toBeInTheDocument();
+    const sidebar = screen.getByRole('complementary', { name: 'Tickets' });
+    expect(within(sidebar).getAllByRole('listitem')).toHaveLength(1);
+  });
+
+  it('marks a summary cut off by a mid-stream failure as incomplete', async () => {
+    const user = setup();
+    await user.type(screen.getByLabelText('Subject'), 'Broken mid-stream');
+    await user.type(screen.getByLabelText('Message'), 'Please help [[simulate:error]'); // `[[` types a literal `[`
+    await user.click(screen.getByRole('button', { name: /triage ticket/i }));
+
+    expect(await screen.findByText('(LLM_UNAVAILABLE)')).toBeInTheDocument();
+    expect(screen.getByText('Incomplete: generation stopped')).toBeInTheDocument();
   });
 
   it('lets the agent cancel a running triage', async () => {

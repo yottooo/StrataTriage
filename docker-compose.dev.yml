@@ -1,0 +1,27 @@
+# Hot reload in containers: `docker compose -f docker-compose.dev.yml up --build`
+# Web on http://localhost:5173, API on http://localhost:3000. Source is bind-mounted from the host.
+services:
+  api:
+    build: { context: ., target: source }
+    command: npm run dev -w apps/api
+    environment:
+      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports: ["3000:3000"]
+    volumes: &source
+      - .:/app
+      # Keep the container's own Linux node_modules instead of the host's.
+      - /app/node_modules
+      - /app/apps/api/node_modules
+      - /app/apps/web/node_modules
+      - /app/packages/shared/node_modules
+
+  web:
+    build: { context: ., target: source }
+    command: npm run dev -w apps/web -- --host 0.0.0.0
+    environment:
+      API_PROXY_TARGET: http://api:3000
+      CHOKIDAR_USEPOLLING: "true"
+    ports: ["5173:5173"]
+    volumes: *source
+    depends_on: [api]

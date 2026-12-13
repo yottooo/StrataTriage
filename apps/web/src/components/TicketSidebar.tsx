@@ -1,7 +1,6 @@
 import type { Ticket } from '@strata/shared';
 import { Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { cn } from '@/lib/utils';
 import { CATEGORY_LABEL, URGENCY_STYLE, formatTime } from './labels';
 import { StatusBadge } from './StatusBadge';
@@ -28,7 +27,8 @@ export function TicketSidebar({ tickets, activeId, onSelect }: TicketSidebarProp
         </Button>
       </div>
 
-      <ScrollArea className="min-h-0 flex-1">
+      {/* Plain overflow, not Radix ScrollArea: its table-layout viewport grows with long words and defeats truncation. */}
+      <div className="min-h-0 flex-1 overflow-y-auto">
         {tickets.length === 0 ? (
           <p className="px-4 pb-4 text-sm text-muted-foreground">
             No tickets in this session yet. Submit one to see it triaged here.
@@ -50,7 +50,7 @@ export function TicketSidebar({ tickets, activeId, onSelect }: TicketSidebarProp
                     )}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <span className="line-clamp-1 text-sm font-medium">{ticket.input.subject}</span>
+                      <span className="min-w-0 truncate text-sm font-medium">{ticket.input.subject}</span>
                       <span className="shrink-0 text-xs text-muted-foreground">{formatTime(ticket.createdAt)}</span>
                     </div>
                     <div className="mt-1.5 flex items-center justify-between gap-2">
@@ -72,7 +72,7 @@ export function TicketSidebar({ tickets, activeId, onSelect }: TicketSidebarProp
             })}
           </ul>
         )}
-      </ScrollArea>
+      </div>
     </aside>
   );
 }

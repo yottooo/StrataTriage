@@ -11,10 +11,12 @@ export interface SessionState {
   pending: boolean;
   /** An error raised before the server created a ticket (e.g. validation). */
   submitError: ApiErrorBody | null;
+  /** A failed ticket being retried: replaced by the new one once it exists. */
+  replacing: string | null;
 }
 
 export type SessionAction =
-  | { type: 'submit_started' }
+  | { type: 'submit_started'; replaces?: string }
   | { type: 'submit_failed'; error: ApiErrorBody }
   | { type: 'event'; ticketId: string; event: StreamEvent }
   | { type: 'stream_failed'; ticketId: string; error: ApiErrorBody }
@@ -30,6 +32,7 @@ export const initialSessionState: SessionState = {
   activeId: null,
   pending: false,
   submitError: null,
+  replacing: null,
 };
 
 function updateTicket(state: SessionState, id: string, patch: (t: Ticket) => Ticket): SessionState {
@@ -40,15 +43,25 @@ function updateTicket(state: SessionState, id: string, patch: (t: Ticket) => Tic
 
 function applyEvent(state: SessionState, ticketId: string, event: StreamEvent): SessionState {
   switch (event.type) {
-    case 'ticket':
+    case 'ticket': {
+      // A retry replaces the failed ticket instead of leaving a duplicate in the list.
+      const tickets = { ...state.tickets, [event.ticket.id]: event.ticket };
+      const drafts = { ...state.drafts };
+      if (state.replacing) {
+        delete tickets[state.replacing];
+        delete drafts[state.replacing];
+      }
       return {
         ...state,
-        order: [event.ticket.id, ...state.order.filter((id) => id !== event.ticket.id)],
-        tickets: { ...state.tickets, [event.ticket.id]: event.ticket },
+        order: [event.ticket.id, ...state.order.filter((id) => id !== event.ticket.id && id !== state.replacing)],
+        tickets,
+        drafts,
         activeId: event.ticket.id,
         pending: false,
         submitError: null,
+        replacing: null,
       };
+    }
     case 'metadata':
       return updateTicket(state, ticketId, (t) => ({ ...t, assessment: event.assessment }));
     case 'summary_delta':
@@ -65,9 +78,10 @@ function applyEvent(state: SessionState, ticketId: string, event: StreamEvent): 
 export function sessionReducer(state: SessionState, action: SessionAction): SessionState {
   switch (action.type) {
     case 'submit_started':
-      return { ...state, pending: true, submitError: null };
+      return { ...state, pending: true, submitError: null, replacing: action.replaces ?? null };
     case 'submit_failed':
-      return { ...state, pending: false, submitError: action.error };
+      // The retry never produced a ticket, so the original failed one stays.
+      return { ...state, pending: false, submitError: action.error, replacing: null };
     case 'event':
       return applyEvent(state, action.ticketId, action.event);
     case 'stream_failed':

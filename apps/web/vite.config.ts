@@ -11,10 +11,12 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    // Same-origin calls to /api in dev; the API (port 3000) arrives in a later phase.
+    // Same-origin calls to /api in dev. In the dev container the API is reachable as http://api:3000.
     proxy: {
-      '/api': 'http://localhost:3000',
+      '/api': process.env.API_PROXY_TARGET ?? 'http://localhost:3000',
     },
+    // Bind mounts from Windows/macOS hosts do not deliver file events into the container.
+    watch: { usePolling: process.env.CHOKIDAR_USEPOLLING === 'true' },
   },
   test: {
     environment: 'jsdom',

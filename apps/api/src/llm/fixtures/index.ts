@@ -26,7 +26,7 @@ const RECORDED: Record<string, RecordedResponse> = {
     summary:
       "Since about 10:00 UTC every REST API call returns HTTP 500. The customer's checkout and admin dashboard are down, which blocks all of their end users. They need an immediate status update.",
     draft:
-      'Hi Ana,\n\nThank you for the quick report. We have escalated this as a critical incident and our on-call engineers are investigating the HTTP 500 errors right now. We will update you within 30 minutes, or sooner as soon as we have a fix.' +
+      'Hi Ana,\n\nThank you for the quick report. We have escalated this as a critical incident and our on-call engineers are investigating the HTTP 500 errors right now. We will update you as soon as we know more.' +
       SIGN_OFF,
   },
   'Charged twice for the December invoice': {
@@ -56,7 +56,7 @@ const RECORDED: Record<string, RecordedResponse> = {
     summary:
       "For the third time this month the customer's whole team cannot sign in through SSO. They are on the enterprise plan, very unhappy, and say they may cancel their contract if it is not fixed today.",
     draft:
-      'Hi Jordan,\n\nI am sorry, being locked out repeatedly is not the experience you should have. I have escalated this to our identity team as a high-priority issue and asked them to look into the root cause behind the repeated failures. I will personally update you today.' +
+      'Hi Jordan,\n\nI am sorry, being locked out repeatedly is not the experience you should have. I have escalated this to our identity team as a high-priority issue and asked them to look into the root cause behind the repeated failures. I will update you as soon as I hear back from them.' +
       SIGN_OFF,
   },
   'Refund request': {

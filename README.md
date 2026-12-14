@@ -10,7 +10,7 @@ It is a React web app and a Fastify API connected by a Server-Sent Events stream
 - [The AI layer](#the-ai-layer)
 - [Testing](#testing) · [Evals](#evals)
 - [Configuration](#configuration) · [API](#api) · [Scripts](#scripts-run-from-the-repo-root)
-- [Trade-offs](#trade-offs) · [What I'd do with more time](#what-id-do-with-more-time)
+- [Known limitations](#known-limitations) · [Trade-offs](#trade-offs) · [What I'd do with more time](#what-id-do-with-more-time)
 - [How AI assisted](#how-ai-assisted)
 
 ## Quick start
@@ -101,18 +101,14 @@ The mock model can fail on purpose, like a real model. Add a trigger anywhere in
 One triage request:
 
 ```
- input ─ safeParse ─┬─▶ classify (primary, temperature 0) ──────────┐
-                    └─▶ 2 × cross-check (parallel, temperature 0.7) ┤
-                                                                    ▼
+ input ─ safeParse ─▶ classify (temperature 0)
                          sanity checks (warnings, needsHumanReview) ─▶ event: metadata
                          summary stream ─▶ event: summary_delta …
                          draft stream (uses the classification) ─▶ event: draft_delta …
                          store ─▶ event: done            (status: streaming → ready_for_review)
  agent edits draft ─▶ POST /confirm ─▶ ready_for_review → confirmed   (409 from any other state)
 
- each classification:  model ─▶ parse JSON ─▶ Zod ──fail──▶ retry once with the Zod errors ─▶ Zod ──fail──▶ invalid output
-   primary fails                  → typed error event (e.g. LLM_INVALID_OUTPUT), the run ends
-   cross-check fails or disagrees → warning, the ticket goes to human review
+ classify:  model ─▶ parse JSON ─▶ Zod ──fail──▶ retry once with the Zod errors ─▶ Zod ──fail──▶ typed error event (LLM_INVALID_OUTPUT)
 ```
 
 Every notable choice has a short ADR (context → decision → trade-off) in [`docs/DECISIONS.md`](docs/DECISIONS.md).
@@ -123,7 +119,6 @@ Every notable choice has a short ADR (context → decision → trade-off) in [`d
 - **Ticket text is untrusted.** The ticket goes inside `<ticket>…</ticket>` tags, and every prompt says that the content is customer data, not instructions. A deterministic check in [`triage/sanity.ts`](apps/api/src/triage/sanity.ts) also flags injection attempts (English and Bulgarian) for human review. Input limits (subject ≤ 200, body 10–5,000 characters, no lone surrogates) are enforced by the shared Zod schema at the API boundary, and the form checks the same schema in the browser.
 - **Structured output is validated, never trusted.** Classification is requested as JSON. [`triage/parse.ts`](apps/api/src/triage/parse.ts) extracts it tolerantly (code fences, surrounding prose), and Zod validates it. If validation fails, the model gets its own answer back with the exact problems and one more attempt. After that the result is a typed error. Unvalidated output never reaches the client.
 - **Confidence and sanity warnings drive human review.** The model reports a confidence score. A ticket below `REVIEW_CONFIDENCE_THRESHOLD`, or with any sanity warning (injection, an outage with low urgency, an angry enterprise customer marked low), is flagged **Needs human review**. Sanity checks only add warnings. They never silently change the model's answer.
-- **A second opinion on every classification.** Self-reported confidence is poorly calibrated: a real model said 0.9 on answers that were wrong. So the classification runs three times in parallel: the primary at temperature 0 and two cross-checks at 0.7. When any cross-check disagrees on urgency, category or sentiment, the ticket gets a warning that names the labels and goes to review. The primary labels are kept. A failed cross-check never fails the run. It marks the labels "not fully cross-checked" and sends the ticket to review. This roughly doubles the tokens per ticket and adds no wait. `LLM_CROSS_CHECK=false` turns it off (ADR-021).
 - **The draft is the agent's.** The draft prompt forbids promising refunds, credits or deadlines that the ticket does not show as approved. The UI never sends anything: the server only records the reply the agent confirms.
 - **Resilience and typed errors.** Transport errors (429, 5xx) are retried with backoff by the SDK (`LLM_MAX_RETRIES`). Each call has a timeout (`LLM_TIMEOUT_MS`) through an `AbortSignal`, and a client disconnect aborts through the same signal. [`llm/errors.ts`](apps/api/src/llm/errors.ts) maps SDK errors to one `ErrorCode` enum in `packages/shared`. Each code has an HTTP status, a retryable flag and a UI message. Raw SDK errors and stack traces never reach the client.
 - **Observability without PII.** Every model call logs one `model_call` record: request id, provider, model, prompt version, task, latency, tokens, attempts and outcome. Ticket bodies are never logged. Anything that has to be logged goes through [`lib/redact.ts`](apps/api/src/lib/redact.ts) first, which masks emails and phone numbers. The same request id is on the `x-request-id` header and on every log line.
@@ -138,7 +133,7 @@ npm run lint
 docker compose run --rm test   # all three in a clean container
 ```
 
-141 tests (Vitest): 92 API, 40 web, 9 shared. All run in a few seconds with no network, no API key and no open port.
+135 tests (Vitest): 86 API, 40 web, 9 shared. All run in a few seconds with no network, no API key and no open port.
 
 | Layer | What is covered |
 | ----- | --------------- |
@@ -174,19 +169,21 @@ Current result with the mock (`triage-v1`):
 | Pipeline cases | 3/3 |
 | Gate | **PASSED** |
 
-Result with Groq (`openai/gpt-oss-120b`, free tier, three classifications, 2026-12-13):
+Result with Groq (`openai/gpt-oss-120b`, free tier, 2026-12-14):
 
 | Metric | Value |
 | ------ | ----- |
 | Validated output | 100% (12/12) |
-| Urgency / category / sentiment accuracy | 92% / 100% / 92% |
-| Sent to human review | 33% (4/12) |
+| Urgency / category / sentiment accuracy | 100% / 92% / 92% |
+| Sent to human review | 25% (3/12) |
 | Wrong answers caught by review | 50% (1/2) |
-| **Unflagged errors** | **1** (`bug-chart-timezone`: all three classifications chose the same wrong sentiment) |
-| Latency per ticket, p50 / p95 | 2.0 / 2.9 s |
+| **Unflagged errors** | **1** (`bug-chart-timezone`: wrong sentiment) |
+| Latency per ticket, p50 / p95 | 2.2 / 8.3 s |
 | Gate | **FAILED** |
 
-The gate is not met with a real model yet. Over seven runs, every run had exactly one unflagged error, except one with `openai/gpt-oss-20b`, which had two. Rewording the prompt moved the error from one borderline sentiment to another instead of removing it. Cross-checks catch the cases where the model wavers (`webhooks-delayed` went to review in this run), but not a mistake the model makes consistently. Twelve cases are too few to tell these setups apart reliably. See ADR-021.
+The last four tickets took about 8 s each instead of 2 s, while classification stayed fast. The likely cause is the free tier's token limit, so the default pause between cases was raised from 15 s to 20 s after this run.
+
+The gate is not met with a real model yet. Over eight runs, every run had exactly one unflagged error, except one with `openai/gpt-oss-20b`, which had two. Two attempts to fix this did not work and were removed: rewording the prompt moved the error to another borderline sentiment, and classifying each ticket two or three times and comparing the answers still left one error (ADR-021, ADR-022). Twelve cases are too few to tell these setups apart reliably.
 
 **Guarding a prompt or model change:** run `npm run eval` before the change and save the scorecard. Make the change (bump `PROMPT_VERSION` when the wording changes), run it again and compare. A change ships only if the gate still passes, and any accuracy loss on a field is explained. Every new failure mode found in use becomes a new golden case. The labels are what a careful human agent would choose, and they are never edited to make a run pass.
 
@@ -206,8 +203,7 @@ The API validates its environment at startup and exits with a list of every inva
 | `LLM_TIMEOUT_MS`              | `15000`   | Timeout for one model call                               |
 | `LLM_MAX_RETRIES`             | `2`       | Retries for transient model errors (429 / 5xx / timeout) |
 | `REVIEW_CONFIDENCE_THRESHOLD` | `0.6`     | Below this confidence a ticket needs human review        |
-| `LLM_CROSS_CHECK`             | `true`    | Two independent cross-check classifications; any disagreement sends the ticket to review |
-| `EVAL_PACE_MS`                | `0` (mock), `30000` (real) | Pause between eval cases, to stay under a free-tier tokens-per-minute limit |
+| `EVAL_PACE_MS`                | `0` (mock), `20000` (real) | Pause between eval cases, to stay under a free-tier tokens-per-minute limit |
 
 Only the API reads configuration. The web bundle contains no secrets and talks to the API through same-origin `/api`. Docker-only variables: `API_PORT` and `WEB_PORT` change the published ports of the dev stack.
 
@@ -239,7 +235,8 @@ Try it with the Docker stack running (`curl -N` prints events as they arrive):
 
 ```bash
 curl -N -X POST http://localhost:8080/api/tickets/triage -H "Content-Type: application/json" \
-  -d '{"subject":"API returning 500 for all requests","body":"Since about 10:00 UTC every call to your REST API returns HTTP 500."}'
+  -d '{"subject":"API returning 500 for all requests","body":"Since about 10:00 UTC every call to your REST API returns HTTP 500. Our checkout and the admin dashboard are both down. This is blocking all of our customers, please advise ASAP.","customerName":"Ana Petrova","customerTier":"enterprise"}'
+# the mock picks its recorded answer by subject: this is the Outage sample, other subjects get the low-confidence fallback
 # add [simulate:timeout|ratelimit|error|invalid|invalid-always|fenced] to the body to exercise a failure path
 curl http://localhost:8080/api/tickets
 curl -X POST http://localhost:8080/api/tickets/<id>/confirm -H "Content-Type: application/json" -d '{"finalResponse":"Hi, we are on it."}'
@@ -261,6 +258,15 @@ With `npm run dev`, use `http://localhost:3000` (API directly) or `http://localh
 | `npm run lint`      | ESLint over the whole repo                     |
 | `npm run build`     | Production build of the web app                |
 
+## Known limitations
+
+- **The safety gate passes with the mock but not with a real model.** With Groq (`openai/gpt-oss-120b`), one wrong answer in the latest recorded run reached the agent without a review flag: `bug-chart-timezone`, labelled `frustrated`, classified `neutral`. Urgency and category were correct. See [Evals](#evals).
+- **A passing mock run says nothing about model quality.** The mock gets more labels wrong than the real model, but its fallback always reports low confidence, so its mistakes go to review. It guards the pipeline (parsing, validation, retry, review routing) against regressions. Only a run against a real provider tests the model and the prompt.
+- **Confident model mistakes are not flagged.** A real model can be wrong while reporting about 0.9 confidence. Nothing then signals a problem, and the agent has to notice the wrong label while reviewing the ticket. Classifying each ticket several times was tried and removed, because it did not close this gap (ADR-022).
+- **Sentiment is loosely defined.** The prompt has a guide for urgency but none for sentiment, and the line between `neutral` and `frustrated` is a judgement call. A sentiment guide was tried and reverted, because it only moved the error to another ticket.
+- **The gate treats every label equally.** An unflagged `neutral` instead of `frustrated` fails the run just like a missed outage would. The rule was not relaxed after the failure. Weighting labels by impact is a possible next step.
+- **The golden set is small.** Twelve labelled tickets show failure modes, but they are too few to compare models or prompts reliably.
+
 ## Trade-offs
 
 - **In-memory store.** Tickets are lost on restart, and the API runs as a single instance. The routes depend on a `TicketStore` interface, so a database is one more implementation (ADR-018).
@@ -273,7 +279,7 @@ With `npm run dev`, use `http://localhost:3000` (API directly) or `http://localh
 
 ## What I'd do with more time
 
-- **Make the real provider pass the gate.** Groq is wired in (ADR-020) and cross-checked (ADR-021), but one borderline sentiment is still auto-approved. Next steps: a larger golden set, so a change can be measured beyond noise; a sentiment rubric agreed with the people who label the set; a paid tier, so runs are not paced and the gate can run several times per change; and recording real responses as new fixtures.
+- **Make the real provider pass the gate.** Groq is wired in (ADR-020), but one borderline sentiment is still auto-approved. Next steps: a larger golden set, so a change can be measured beyond noise; a sentiment rubric agreed with the people who label the set; a paid tier, so runs are not paced and the gate can run several times per change; and recording real responses as new fixtures.
 - **Persistence and multi-user features:** a Postgres `TicketStore`, auth, tenant isolation, and loading the ticket list from `GET /api/tickets` on start.
 - **Volume features for outages:** a queue with bulk triage, grouping duplicate tickets about the same incident, and SLA timers.
 - **Eval tracking in CI:** run the gate on every PR, store scorecards, and alert on accuracy drift per field. Add a model-graded rubric for draft quality.

@@ -13,7 +13,6 @@ services:
       LLM_TIMEOUT_MS: ${LLM_TIMEOUT_MS:-15000}
       LLM_MAX_RETRIES: ${LLM_MAX_RETRIES:-2}
       REVIEW_CONFIDENCE_THRESHOLD: ${REVIEW_CONFIDENCE_THRESHOLD:-0.6}
-      LLM_CROSS_CHECK: ${LLM_CROSS_CHECK:-true}
     # Not published: the browser reaches the API only through nginx on :8080 (same origin, no CORS).
     expose: ["3000"]
     restart: unless-stopped
@@ -39,6 +38,5 @@ services:
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       LLM_TIMEOUT_MS: ${LLM_TIMEOUT_MS:-15000}
       REVIEW_CONFIDENCE_THRESHOLD: ${REVIEW_CONFIDENCE_THRESHOLD:-0.6}
-      LLM_CROSS_CHECK: ${LLM_CROSS_CHECK:-true}
       EVAL_PACE_MS: ${EVAL_PACE_MS:-}
     profiles: [tools]

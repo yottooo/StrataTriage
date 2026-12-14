@@ -24,11 +24,6 @@ const ConfigSchema = z
     LLM_MAX_RETRIES: z.coerce.number().int().min(0).max(5).default(2),
     /** Below this model confidence a ticket is flagged "Needs human review". */
     REVIEW_CONFIDENCE_THRESHOLD: z.coerce.number().min(0).max(1).default(0.6),
-    /** Second, independent classification; disagreement sends the ticket to human review. */
-    LLM_CROSS_CHECK: z
-      .enum(['true', 'false'])
-      .default('true')
-      .transform((v) => v === 'true'),
   })
   .superRefine((c, ctx) => {
     if (c.LLM_PROVIDER === 'groq' && !c.GROQ_API_KEY) {

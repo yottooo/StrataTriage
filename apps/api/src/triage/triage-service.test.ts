@@ -1,11 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { APICallError, wrapLanguageModel } from 'ai';
-import type { LanguageModelV4 } from '@ai-sdk/provider';
 import { TriageAssessmentSchema, type TicketInput } from '@strata/shared';
 import { createMockModel } from '../llm/mock-model';
 import { findRecording } from '../llm/fixtures';
 import type { Logger } from '../lib/model-call-logger';
-import { crossCheckWarning, WARNINGS } from './sanity';
+import { WARNINGS } from './sanity';
 import { createTriageService, type TriageEvent, type TriageServiceDeps } from './triage-service';
 
 const OUTAGE: TicketInput = {
@@ -30,7 +28,6 @@ function setup(overrides: Partial<TriageServiceDeps> = {}) {
     timeoutMs: 2_000,
     maxRetries: 0,
     reviewThreshold: 0.6,
-    crossCheck: true,
     ...overrides,
   });
   return { service, logger, model };
@@ -80,8 +77,7 @@ describe('triage service (mock model through the AI SDK)', () => {
   });
 
   it('retries once with the validation errors and recovers', async () => {
-    // Cross-check off: only the primary classification's calls are inspected here.
-    const { service, model } = setup({ crossCheck: false });
+    const { service, model } = setup();
     const events = await run(service, withTrigger('invalid'));
 
     expect(events[0]?.type).toBe('metadata');
@@ -165,110 +161,5 @@ describe('triage service (mock model through the AI SDK)', () => {
     expect(logged).not.toContain('ana@example.com');
     expect(logged).not.toContain('555');
     expect(logged).not.toContain('REST API returns HTTP 500');
-  });
-});
-
-/**
- * The recorded mock, with the cross-check call (the only one at a non-zero classify temperature)
- * changed by `alter`. Everything else, including parsing and validation, runs as usual.
- */
-function withCrossCheck(alter: (text: string) => string): LanguageModelV4 {
-  return wrapLanguageModel({
-    model: createMockModel({ chunkDelayMs: 0 }),
-    middleware: {
-      specificationVersion: 'v4',
-      wrapGenerate: async ({ doGenerate, params }) => {
-        const result = await doGenerate();
-        if (!params.temperature) return result;
-        return {
-          ...result,
-          content: result.content.map((part) => (part.type === 'text' ? { ...part, text: alter(part.text) } : part)),
-        };
-      },
-    },
-  }) as LanguageModelV4;
-}
-
-function metadataOf(events: TriageEvent[]) {
-  const event = events.find((e) => e.type === 'metadata');
-  return event?.type === 'metadata' ? event.assessment : undefined;
-}
-
-describe('cross-check (second, independent classification)', () => {
-  it('runs two cross-checks alongside classify and adds no warning when all agree', async () => {
-    const { service, logger } = setup();
-    const events = await collect(service.triage(OUTAGE, { signal: new AbortController().signal, requestId: 'r1' }));
-
-    const tasks = logger.info.mock.calls.map(([line]) => (line as { task?: string }).task).filter(Boolean);
-    expect(tasks.filter((t) => t === 'cross_check')).toHaveLength(2);
-    expect(tasks).toEqual(expect.arrayContaining(['classify', 'summary', 'draft']));
-    expect(metadataOf(events)?.warnings.some((w) => w.includes('cross-check'))).toBe(false);
-  });
-
-  it('sends the ticket to review, keeping the primary labels, when the cross-check disagrees', async () => {
-    const primary = JSON.parse(findRecording(OUTAGE.subject).classify) as { sentiment: string };
-    const other = primary.sentiment === 'neutral' ? 'angry' : 'neutral';
-    const model = withCrossCheck((text) => text.replace(/"sentiment":s*"[a-z]+"/, `"sentiment":"${other}"`));
-    const { service } = setup({ model });
-
-    const assessment = metadataOf(await run(service, OUTAGE));
-    expect(assessment?.metadata.sentiment).toBe(primary.sentiment);
-    expect(assessment?.warnings).toContain(crossCheckWarning([`sentiment (${primary.sentiment} or ${other})`]));
-    expect(assessment?.needsHumanReview).toBe(true);
-  });
-
-  it('does not fail the run when the cross-check fails, but marks the labels as not verified', async () => {
-    const model = wrapLanguageModel({
-      model: createMockModel({ chunkDelayMs: 0 }),
-      middleware: {
-        specificationVersion: 'v4',
-        wrapGenerate: async ({ doGenerate, params }) => {
-          if (params.temperature) {
-            throw new APICallError({ message: 'down', url: 'u', requestBodyValues: {}, statusCode: 503 });
-          }
-          return doGenerate();
-        },
-      },
-    }) as LanguageModelV4;
-    const events = await run(setup({ model }).service, OUTAGE);
-
-    expect(events.at(-1)?.type).not.toBe('error');
-    expect(metadataOf(events)?.warnings).toContain(WARNINGS.crossCheckUnavailable);
-    expect(metadataOf(events)?.needsHumanReview).toBe(true);
-  });
-
-  it('still compares with the cross-check that completed when the other one fails', async () => {
-    const primary = JSON.parse(findRecording(OUTAGE.subject).classify) as { urgency: string };
-    const other = primary.urgency === 'low' ? 'high' : 'low';
-    let checks = 0;
-    const model = wrapLanguageModel({
-      model: createMockModel({ chunkDelayMs: 0 }),
-      middleware: {
-        specificationVersion: 'v4',
-        wrapGenerate: async ({ doGenerate, params }) => {
-          if (!params.temperature) return doGenerate();
-          if (++checks === 1) throw new APICallError({ message: 'down', url: 'u', requestBodyValues: {}, statusCode: 503 });
-          const result = await doGenerate();
-          return {
-            ...result,
-            content: result.content.map((part) =>
-              part.type === 'text' ? { ...part, text: part.text.replace(/"urgency":s*"[a-z]+"/, `"urgency":"${other}"`) } : part,
-            ),
-          };
-        },
-      },
-    }) as LanguageModelV4;
-    const assessment = metadataOf(await run(setup({ model }).service, OUTAGE));
-
-    expect(assessment?.warnings).toContain(crossCheckWarning([`urgency (${primary.urgency} or ${other})`]));
-    expect(assessment?.warnings).toContain(WARNINGS.crossCheckUnavailable);
-    expect(assessment?.needsHumanReview).toBe(true);
-  });
-
-  it('can be switched off', async () => {
-    const { service, logger } = setup({ crossCheck: false });
-    await run(service, OUTAGE);
-    const tasks = logger.info.mock.calls.map(([line]) => (line as { task?: string }).task);
-    expect(tasks).not.toContain('cross_check');
   });
 });

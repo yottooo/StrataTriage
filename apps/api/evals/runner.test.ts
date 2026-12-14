@@ -15,7 +15,6 @@ function mockService() {
     timeoutMs: 2_000,
     maxRetries: 0,
     reviewThreshold: 0.6,
-    crossCheck: true,
   });
   return { service, records };
 }
@@ -42,8 +41,7 @@ describe('evals end to end (golden set through the mock pipeline)', () => {
 
     expect(runs.every((r) => r.case.kind === 'quality')).toBe(true);
     for (const r of runs) {
-      // classify and cross_check run in parallel, so their order varies.
-      expect(r.outcome.calls.map((c) => c.task).sort()).toEqual(['classify', 'cross_check', 'cross_check', 'draft', 'summary']);
+      expect(r.outcome.calls.map((c) => c.task)).toEqual(['classify', 'summary', 'draft']);
       expect(r.outcome.calls.every((c) => c.requestId === `eval-${r.case.id}`)).toBe(true);
     }
   });

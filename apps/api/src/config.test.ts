@@ -33,12 +33,6 @@ describe('loadConfig', () => {
     expect(modelName(loadConfig({ LLM_MODEL: 'ignored' }))).toBe('mock-recorded');
   });
 
-  it('enables the cross-check by default and accepts only true or false', () => {
-    expect(loadConfig({}).LLM_CROSS_CHECK).toBe(true);
-    expect(loadConfig({ LLM_CROSS_CHECK: 'false' }).LLM_CROSS_CHECK).toBe(false);
-    expect(() => loadConfig({ LLM_CROSS_CHECK: 'yes' })).toThrow(/LLM_CROSS_CHECK/);
-  });
-
   it('fails fast with every invalid variable named', () => {
     expect(() => loadConfig({ PORT: 'abc', LLM_PROVIDER: 'openai' })).toThrow(ConfigError);
     expect(() => loadConfig({ PORT: 'abc', LLM_PROVIDER: 'openai' })).toThrow(/PORT[\s\S]*LLM_PROVIDER/);

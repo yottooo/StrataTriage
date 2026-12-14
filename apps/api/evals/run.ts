@@ -38,11 +38,10 @@ async function main(): Promise<number> {
     timeoutMs: config.LLM_TIMEOUT_MS,
     maxRetries: config.LLM_MAX_RETRIES,
     reviewThreshold: config.REVIEW_CONFIDENCE_THRESHOLD,
-    crossCheck: config.LLM_CROSS_CHECK,
   });
 
-  // Real providers: default pause sized for Groq's free tier (8K tokens/min, ~3.5K tokens per ticket).
-  const paceMs = parsePace(process.env.EVAL_PACE_MS, provider === 'mock' ? 0 : 30_000);
+  // Real providers: default pause sized for Groq's free tier (8K tokens/min, ~1.6K tokens per ticket).
+  const paceMs = parsePace(process.env.EVAL_PACE_MS, provider === 'mock' ? 0 : 20_000);
   console.error(
     `Running ${golden.cases.length} cases against ${provider}/${modelId}${paceMs ? ` (${paceMs / 1000} s between cases)` : ''}…`,
   );

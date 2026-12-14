@@ -42,6 +42,7 @@ export function App({ api = defaultApi }: { api?: TriageApi }) {
               key={active.id}
               ticket={active}
               editedDraft={state.drafts[active.id]}
+              retryDisabled={session.isBusy}
               onCancel={session.cancel}
               onRetry={() => session.retry(active.id)}
               onEditDraft={(text) => session.editDraft(active.id, text)}
@@ -49,7 +50,12 @@ export function App({ api = defaultApi }: { api?: TriageApi }) {
               onConfirm={(text) => session.confirm(active.id, text)}
             />
           ) : (
-            <NewTicketForm onSubmit={(input) => void session.submit(input)}busy={session.isBusy} submitError={state.submitError} />
+            <NewTicketForm
+              onSubmit={(input) => void session.submit(input)}
+              busy={session.isBusy}
+              submitError={state.submitError}
+              demoModel={health?.provider === 'mock'}
+            />
           )}
         </main>
       </div>

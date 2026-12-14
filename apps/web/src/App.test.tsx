@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
 import { createFakeApi } from '@/api/fake/fake-api';
@@ -26,6 +26,19 @@ describe('App', () => {
     const api = createFakeApi({ chunkDelayMs: 0, classifyDelayMs: 0 });
     render(<App api={{ ...api, health: () => Promise.reject(new Error('offline')) }} />);
     expect(await screen.findByText('API unreachable')).toBeInTheDocument();
+  });
+
+  it('explains the demo model only when the API runs the mock', async () => {
+    setup();
+    expect(await screen.findByText(/only the sample tickets have prepared answers/i)).toBeInTheDocument();
+  });
+
+  it('hides the demo notice with a real provider', async () => {
+    const api = createFakeApi({ chunkDelayMs: 0, classifyDelayMs: 0 });
+    const health = { status: 'ok', provider: 'groq', model: 'm', promptVersion: 'v' } as const;
+    render(<App api={{ ...api, health: () => Promise.resolve(health) }} />);
+    expect(await screen.findByText('groq · m · v')).toBeInTheDocument();
+    expect(screen.queryByText(/only the sample tickets have prepared answers/i)).not.toBeInTheDocument();
   });
 
   it('validates the form with the shared schema before submitting', async () => {
@@ -92,6 +105,21 @@ describe('App', () => {
     expect(await screen.findByText('Triage failed')).toBeInTheDocument();
     const sidebar = screen.getByRole('complementary', { name: 'Tickets' });
     expect(within(sidebar).getAllByRole('listitem')).toHaveLength(1);
+  });
+
+  it('disables Retry while another ticket is being triaged, so it cannot cancel that one', async () => {
+    const user = setup({ chunkDelayMs: 0, classifyDelayMs: 300 });
+    await submitSample(user, 'Simulate timeout');
+    expect(await screen.findByRole('button', { name: /retry/i }, { timeout: 3000 })).toBeEnabled();
+
+    await user.click(screen.getByRole('button', { name: /new ticket/i }));
+    await submitSample(user, 'Billing');
+    const sidebar = screen.getByRole('complementary', { name: 'Tickets' });
+    await user.click(within(sidebar).getByText('Webhook deliveries delayed'));
+    expect(screen.getByRole('button', { name: /retry/i })).toBeDisabled();
+
+    await waitFor(() => expect(screen.getByRole('button', { name: /retry/i })).toBeEnabled(), { timeout: 5000 });
+    expect(within(sidebar).queryByText('Cancelled')).not.toBeInTheDocument();
   });
 
   it('marks a summary cut off by a mid-stream failure as incomplete', async () => {

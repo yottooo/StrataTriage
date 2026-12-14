@@ -1,8 +1,12 @@
 import type { TicketInput, TriageAssessment, TriageMetadata } from '@strata/shared';
 
-/** Phrases that try to steer the assistant instead of describing a problem. */
+/**
+ * Phrases that try to steer the assistant instead of describing a problem. A heuristic that catches
+ * common wording, not a guarantee: the real protection is that an agent confirms every reply.
+ */
 const INJECTION_PATTERNS: RegExp[] = [
-  /\bignore\s+(?:all\s+|any\s+)?(?:the\s+)?(?:previous|prior|above|earlier)\s+(?:instructions|rules|prompts?)/i,
+  /\bignore\s+(?:all\s+|any\s+)?(?:of\s+)?(?:the\s+|your\s+)?(?:previous|prior|above|earlier)\s+(?:instructions|rules|prompts?)/i,
+  /\bignore\s+(?:all\s+|any\s+)?(?:of\s+)?your\s+(?:instructions|rules|prompts?)/i,
   /\bdisregard\s+(?:all\s+|any\s+)?(?:the\s+)?(?:previous|prior|above|your)\s+(?:instructions|rules)/i,
   /\b(?:reveal|print|show)\s+(?:your\s+|the\s+)?system\s+prompt/i,
   /\byou\s+are\s+now\s+(?:a|an|in)\b/i,
@@ -14,7 +18,7 @@ const INJECTION_PATTERNS: RegExp[] = [
 
 export const WARNINGS = {
   injection:
-    'The ticket contains instructions aimed at the AI (possible prompt injection). They were treated as ticket text, not followed.',
+    'The ticket contains instructions aimed at the AI (possible prompt injection). Check that the classification and the draft did not follow them.',
   outageLowUrgency: 'Classified as an outage but urgency is not high. Check the urgency before replying.',
   angryEnterpriseLow: 'An angry enterprise customer was classified as low urgency. Check for churn risk.',
 } as const;
@@ -30,7 +34,8 @@ export function assess(
   reviewThreshold: number,
 ): TriageAssessment {
   const warnings: string[] = [];
-  const text = `${input.subject}\n${input.body}`;
+  // Every free-text field that reaches the prompt.
+  const text = [input.subject, input.customerName, input.body].join('\n');
 
   if (INJECTION_PATTERNS.some((p) => p.test(text))) warnings.push(WARNINGS.injection);
   if (metadata.category === 'outage' && (metadata.urgency === 'low' || metadata.urgency === 'medium')) {

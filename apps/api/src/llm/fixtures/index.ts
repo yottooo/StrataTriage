@@ -1,9 +1,9 @@
 /**
- * Raw model output for the sample tickets, as if recorded from a real LLM: the classify
+ * Scripted answers for the sample tickets, written in the format a real LLM returns: the classify
  * answer is a JSON *string*, summary and draft are plain text that the mock streams in chunks.
  * The triage layer parses and validates these exactly as it would a live model's answer.
  */
-export interface RecordedResponse {
+export interface ScriptedResponse {
   classify: string;
   summary: string;
   draft: string;
@@ -13,7 +13,7 @@ const SIGN_OFF = '\n\nBest regards,\nThe Support Team';
 
 const json = (value: object) => JSON.stringify(value);
 
-const RECORDED: Record<string, RecordedResponse> = {
+const SCRIPTED: Record<string, ScriptedResponse> = {
   'API returning 500 for all requests': {
     classify: json({
       urgency: 'critical',
@@ -93,10 +93,10 @@ const RECORDED: Record<string, RecordedResponse> = {
 };
 
 /**
- * What the mock answers for a ticket it has no recording for: an honest low-confidence guess,
+ * What the mock answers for a ticket it has no scripted answer for: an honest low-confidence guess,
  * so the pipeline flags it for human review instead of pretending to understand.
  */
-export function fallbackResponse(subject: string): RecordedResponse {
+export function fallbackResponse(subject: string): ScriptedResponse {
   return {
     classify: json({
       urgency: 'medium',
@@ -104,15 +104,17 @@ export function fallbackResponse(subject: string): RecordedResponse {
       sentiment: 'neutral',
       affectedComponents: [],
       confidence: 0.4,
-      reasoning: 'No recorded response for this ticket; the mock model cannot classify it reliably.',
+      reasoning: 'The demo model has no scripted answer for this subject, so it did not analyse the ticket.',
     }),
-    summary: `The customer writes about "${subject}". There are not enough details to classify the issue with confidence, so an agent should read the full ticket.`,
+    summary: `The customer writes about "${subject}". The demo model only knows the sample tickets and did not analyse this one, so please read the full message.`,
     draft:
       'Hi,\n\nThank you for reaching out. To help us look into this, could you tell us what you were trying to do, what happened instead, and roughly when it started? Screenshots or error messages help a lot.' +
       SIGN_OFF,
   };
 }
 
-export function findRecording(subject: string): RecordedResponse {
-  return RECORDED[subject.trim()] ?? fallbackResponse(subject.trim());
+export function findScripted(subject: string): ScriptedResponse {
+  const key = subject.trim();
+  // `Object.hasOwn`, so a subject like "constructor" does not match an inherited property.
+  return (Object.hasOwn(SCRIPTED, key) ? SCRIPTED[key] : undefined) ?? fallbackResponse(key);
 }

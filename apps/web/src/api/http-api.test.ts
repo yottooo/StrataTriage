@@ -107,7 +107,7 @@ describe('createHttpApi', () => {
   });
 
   it('reads health', async () => {
-    const health = { status: 'ok', provider: 'mock', model: 'mock-recorded', promptVersion: 'triage-v1' };
+    const health = { status: 'ok', provider: 'mock', model: 'mock-scripted', promptVersion: 'triage-v1' };
     expect(await apiWith(json(200, health)).api.health()).toEqual(health);
   });
 });

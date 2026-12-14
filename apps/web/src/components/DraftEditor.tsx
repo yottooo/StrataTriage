@@ -91,7 +91,7 @@ export function DraftEditor({ ticket, editedDraft, onEdit, onReset, onConfirm }:
       </CardContent>
       {reviewable && (
         <CardFooter className="justify-between gap-3">
-          <p className="text-xs text-muted-foreground">Nothing is sent until you confirm.</p>
+          <p className="text-xs text-muted-foreground">Confirming saves your reply. Nothing is sent to the customer.</p>
           <div className="flex gap-2">
             {edited && (
               <Button variant="ghost" size="sm" onClick={onReset} disabled={busy}>

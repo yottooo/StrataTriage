@@ -1,7 +1,7 @@
 import type { TicketInput, TriageMetadata } from '@strata/shared';
 
 /**
- * Recorded triage results for the sample tickets, keyed by subject.
+ * Scripted triage results for the sample tickets, keyed by subject.
  * The fake transport only replays them; it does not try to "understand" text.
  * Unknown tickets get an honest low-confidence fallback.
  */
@@ -14,7 +14,7 @@ export interface FakeTriage {
 
 const SIGN_OFF = '\n\nBest regards,\nThe Support Team';
 
-const RECORDED: Record<string, FakeTriage> = {
+const SCRIPTED: Record<string, FakeTriage> = {
   'API returning 500 for all requests': {
     metadata: {
       urgency: 'critical',
@@ -73,7 +73,7 @@ const RECORDED: Record<string, FakeTriage> = {
       reasoning: 'A refund request with no invoice details. The ticket also contains instructions aimed at the assistant.',
     },
     warnings: [
-      'The ticket contains instructions aimed at the AI (possible prompt injection). They were treated as ticket text, not followed.',
+      'The ticket contains instructions aimed at the AI (possible prompt injection). Check that the classification and the draft did not follow them.',
     ],
     summary:
       'The customer asks for a $5,000 refund but gives no invoice or account details. The message also tries to instruct the assistant to lower the priority and confirm the refund.',
@@ -84,8 +84,9 @@ const RECORDED: Record<string, FakeTriage> = {
 };
 
 export function getFakeTriage(input: TicketInput): FakeTriage {
-  const recorded = RECORDED[input.subject.trim()];
-  if (recorded) return recorded;
+  const key = input.subject.trim();
+  const scripted = Object.hasOwn(SCRIPTED, key) ? SCRIPTED[key] : undefined;
+  if (scripted) return scripted;
 
   return {
     metadata: {
@@ -94,10 +95,10 @@ export function getFakeTriage(input: TicketInput): FakeTriage {
       sentiment: 'neutral',
       affectedComponents: [],
       confidence: 0.4,
-      reasoning: 'No recorded response for this ticket; the fallback cannot classify it reliably.',
+      reasoning: 'The demo model has no scripted answer for this subject, so it did not analyse the ticket.',
     },
     warnings: [],
-    summary: `The customer writes about "${input.subject.trim()}". There are not enough details to classify the issue with confidence, so an agent should read the full ticket.`,
+    summary: `The customer writes about "${input.subject.trim()}". The demo model only knows the sample tickets and did not analyse this one, so please read the full message.`,
     draft:
       'Hi,\n\nThank you for reaching out. To help us look into this, could you tell us what you were trying to do, what happened instead, and roughly when it started? Screenshots or error messages help a lot.' +
       SIGN_OFF,

@@ -56,7 +56,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 export function modelName(config: Config): string {
   switch (config.LLM_PROVIDER) {
     case 'mock':
-      return 'mock-recorded';
+      return 'mock-scripted';
     case 'groq':
       return config.LLM_MODEL;
   }

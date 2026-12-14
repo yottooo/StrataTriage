@@ -39,4 +39,4 @@ docker compose -f docker-compose.dev.yml up --build   # hot reload in containers
 - **No secrets or PII in logs.** Log metadata (request id, provider, model, latency, tokens, outcome), never raw ticket bodies or emails.
 - **Evals gate safety, not accuracy.** Golden labels are what a careful human agent would choose. Never edit them, or the mock, to make a run pass. Add a case to `apps/api/evals/golden.json` for every new failure mode.
 - TypeScript is pinned to `~6.0.3` (typescript-eslint does not support TS 7 yet).
-- Commits are made by the maintainer (Conventional Commits). Do not commit or push.
+- Commits are made by the maintainer. Do not commit or push.

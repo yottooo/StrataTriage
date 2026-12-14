@@ -4,7 +4,7 @@ import { createModel } from './model';
 
 describe('createModel', () => {
   it('wires the mock by default', () => {
-    expect(createModel(loadConfig({}))).toMatchObject({ provider: 'mock', modelId: 'mock-recorded' });
+    expect(createModel(loadConfig({}))).toMatchObject({ provider: 'mock', modelId: 'mock-scripted' });
   });
 
   it('wires Groq with the configured model without calling the network', () => {

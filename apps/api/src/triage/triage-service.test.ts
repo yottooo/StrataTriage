@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { TriageAssessmentSchema, type TicketInput } from '@strata/shared';
 import { createMockModel } from '../llm/mock-model';
-import { findRecording } from '../llm/fixtures';
+import { findScripted } from '../llm/fixtures';
 import type { Logger } from '../lib/model-call-logger';
+import { CLASSIFY_INSTRUCTIONS, DRAFT_INSTRUCTIONS, SUMMARY_INSTRUCTIONS } from './prompt';
 import { WARNINGS } from './sanity';
 import { createTriageService, type TriageEvent, type TriageServiceDeps } from './triage-service';
 
@@ -23,7 +24,7 @@ function setup(overrides: Partial<TriageServiceDeps> = {}) {
   const service = createTriageService({
     model,
     provider: 'mock',
-    modelId: 'mock-recorded',
+    modelId: 'mock-scripted',
     logger,
     timeoutMs: 2_000,
     maxRetries: 0,
@@ -66,9 +67,30 @@ describe('triage service (mock model through the AI SDK)', () => {
       needsHumanReview: false,
       warnings: [],
     });
-    const recording = findRecording(OUTAGE.subject);
-    expect(text(events, 'summary_delta')).toBe(recording.summary);
-    expect(text(events, 'draft_delta')).toBe(recording.draft);
+    const scripted = findScripted(OUTAGE.subject);
+    expect(text(events, 'summary_delta')).toBe(scripted.summary);
+    expect(text(events, 'draft_delta')).toBe(scripted.draft);
+  });
+
+  it('sends each task its own instructions, and the classification to the draft', async () => {
+    const { service, model } = setup();
+    await run(service, OUTAGE);
+
+    type Call = { prompt: { role: string; content: unknown }[]; temperature?: number };
+    const { doGenerateCalls, doStreamCalls } = model as unknown as { doGenerateCalls: Call[]; doStreamCalls: Call[] };
+    const [classify, summary, draft] = [doGenerateCalls[0], doStreamCalls[0], doStreamCalls[1]];
+    const system = (call: Call | undefined) => call?.prompt.find((m) => m.role === 'system')?.content;
+
+    expect(system(classify)).toBe(CLASSIFY_INSTRUCTIONS);
+    expect(classify?.temperature).toBe(0);
+    expect(system(summary)).toBe(SUMMARY_INSTRUCTIONS);
+    expect(system(draft)).toBe(DRAFT_INSTRUCTIONS);
+
+    const user = (call: Call | undefined) => JSON.stringify(call?.prompt.filter((m) => m.role === 'user'));
+    expect(user(classify)).toContain(OUTAGE.body);
+    expect(user(summary)).not.toContain('<classification>');
+    expect(user(draft)).toContain('<classification>');
+    expect(user(draft)).toContain('critical');
   });
 
   it('accepts JSON wrapped in a code fence and surrounding prose', async () => {
@@ -117,10 +139,27 @@ describe('triage service (mock model through the AI SDK)', () => {
     const events = await run(setup().service, withTrigger('error'));
     const summary = text(events, 'summary_delta');
     expect(summary.length).toBeGreaterThan(0);
-    expect(summary.length).toBeLessThan(findRecording(OUTAGE.subject).summary.length);
+    expect(summary.length).toBeLessThan(findScripted(OUTAGE.subject).summary.length);
     expect(events.some((e) => e.type === 'draft_delta')).toBe(false);
     expect(lastError(events)?.code).toBe('LLM_UNAVAILABLE');
   });
+
+  it('fails a draft that was cut off instead of offering it for confirmation', async () => {
+    const events = await run(setup().service, withTrigger('truncated'));
+    const draft = text(events, 'draft_delta');
+    expect(draft.length).toBeGreaterThan(0);
+    expect(draft.length).toBeLessThan(findScripted(OUTAGE.subject).draft.length);
+    expect(lastError(events)).toMatchObject({ code: 'LLM_INVALID_OUTPUT', retryable: true });
+  });
+
+  it.each(['constructor', 'toString', '__proto__', 'hasOwnProperty'])(
+    'answers a ticket whose subject is the object property name %s',
+    async (subject) => {
+      const events = await run(setup().service, { ...OUTAGE, subject });
+      expect(events[0]).toMatchObject({ type: 'metadata', assessment: { needsHumanReview: true } });
+      expect(lastError(events)).toBeUndefined();
+    },
+  );
 
   it('flags a prompt-injection ticket for review and does not follow it', async () => {
     const events = await run(setup().service, {

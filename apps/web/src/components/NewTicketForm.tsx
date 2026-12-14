@@ -7,7 +7,7 @@ import {
   type CustomerTier,
   type TicketInput,
 } from '@strata/shared';
-import { CircleAlert, Sparkles } from 'lucide-react';
+import { CircleAlert, Info, Sparkles } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
@@ -20,15 +20,17 @@ import { TIER_LABEL } from './labels';
 
 const NO_TIER = 'none';
 
-type FieldErrors =Partial<Record<keyof TicketInput, string>>;
+type FieldErrors = Partial<Record<keyof TicketInput, string>>;
 
 interface NewTicketFormProps {
   onSubmit: (input: TicketInput) => void;
   busy: boolean;
   submitError: ApiErrorBody | null;
+  /** The API runs the scripted mock, which cannot analyse a ticket it does not know. */
+  demoModel: boolean;
 }
 
-export function NewTicketForm({ onSubmit, busy, submitError }: NewTicketFormProps) {
+export function NewTicketForm({ onSubmit, busy, submitError, demoModel }: NewTicketFormProps) {
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
   const [customerName, setCustomerName] = useState('');
@@ -76,6 +78,17 @@ export function NewTicketForm({ onSubmit, busy, submitError }: NewTicketFormProp
         </CardHeader>
 
         <CardContent className="space-y-5">
+          {demoModel && (
+            <Alert role="note">
+              <Info aria-hidden />
+              <AlertTitle>Demo model: only the sample tickets have prepared answers</AlertTitle>
+              <AlertDescription>
+                Answers are scripted and looked up by subject. Any other ticket gets the same low-confidence result. To
+                triage your own tickets, set LLM_PROVIDER=groq and GROQ_API_KEY (see the README).
+              </AlertDescription>
+            </Alert>
+          )}
+
           <div className="space-y-2">
             <p className="text-xs font-medium text-muted-foreground">Try a sample</p>
             <div className="flex flex-wrap gap-2">

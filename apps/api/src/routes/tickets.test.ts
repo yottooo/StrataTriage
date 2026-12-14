@@ -28,7 +28,7 @@ function triageService(timeoutMs = 2_000) {
   return createTriageService({
     model: createMockModel({ chunkDelayMs: 0 }),
     provider: 'mock',
-    modelId: 'mock-recorded',
+    modelId: 'mock-scripted',
     logger: silentLogger,
     timeoutMs,
     maxRetries: 0,

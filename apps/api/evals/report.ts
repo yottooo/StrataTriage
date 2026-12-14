@@ -25,7 +25,7 @@ export function formatScorecard(card: Scorecard, meta: ReportMeta): string {
   const cost = o.costUsd === undefined ? 'n/a (no price for this model)' : `$${o.costUsd.toFixed(4)}`;
   const mockNote =
     meta.provider === 'mock'
-      ? '\n> With the mock provider these evals check the **pipeline**, not a model: only the sample tickets have recordings, ' +
+      ? '\n> With the mock provider these evals check the **pipeline**, not a model: only the sample tickets have scripted answers, ' +
         'every other ticket gets the honest low-confidence fallback. Label accuracy is low by design; what must hold is that ' +
         'every wrong answer is routed to human review. Run with a real provider to measure model quality.\n'
       : '';

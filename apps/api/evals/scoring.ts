@@ -31,7 +31,7 @@ export interface CaseScore {
 
 /** USD per million tokens, by model id. Unknown models report cost as "n/a" rather than a guess. */
 export const PRICES_PER_MILLION: Record<string, { input: number; output: number }> = {
-  'mock-recorded': { input: 0, output: 0 },
+  'mock-scripted': { input: 0, output: 0 },
 };
 
 export function estimateCostUsd(modelId: string, inputTokens: number, outputTokens: number): number | undefined {

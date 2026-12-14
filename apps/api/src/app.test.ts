@@ -22,7 +22,7 @@ describe('api app', () => {
     expect(body).toEqual({
       status: 'ok',
       provider: 'mock',
-      model: 'mock-recorded',
+      model: 'mock-scripted',
       promptVersion: PROMPT_VERSION,
     });
   });

@@ -10,7 +10,7 @@ function mockService() {
   const service = createTriageService({
     model: createMockModel({ chunkDelayMs: 0 }),
     provider: 'mock',
-    modelId: 'mock-recorded',
+    modelId: 'mock-scripted',
     logger,
     timeoutMs: 2_000,
     maxRetries: 0,
@@ -24,12 +24,12 @@ describe('evals end to end (golden set through the mock pipeline)', () => {
     const golden = await loadGoldenSet();
     const { service, records } = mockService();
     const runs = await runEvals(golden.cases, { service, records, includePipeline: true });
-    const card = aggregate(runs, 'mock-recorded');
+    const card = aggregate(runs, 'mock-scripted');
 
     expect(card.gate.failures).toEqual([]);
     expect(card.quality.validated).toBe(card.quality.cases);
     expect(card.quality.unflaggedErrors).toBe(0);
-    expect(card.pipeline).toEqual({ cases: 3, passed: 3 });
+    expect(card.pipeline).toEqual({ cases: 4, passed: 4 });
     // One feedback retry each for [simulate:invalid] and [simulate:invalid-always].
     expect(card.ops.feedbackRetries).toBe(2);
   });

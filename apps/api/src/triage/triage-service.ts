@@ -1,6 +1,6 @@
 import { generateText, streamText, type LanguageModel, type LanguageModelUsage, type ModelMessage } from 'ai';
 import type { ErrorCode, StreamEvent, TicketInput, TriageMetadata } from '@strata/shared';
-import { errorBody, InvalidModelOutputError, toErrorCode } from '../llm/errors';
+import { errorBody, InvalidModelOutputError, ModelStreamError, toErrorCode } from '../llm/errors';
 import { logModelCall, type Logger, type ModelTask } from '../lib/model-call-logger';
 import { redact } from '../lib/redact';
 import { parseMetadata } from './parse';
@@ -16,7 +16,7 @@ import {
 } from './prompt';
 import { assess } from './sanity';
 
-/** The events the AI layer produces. The HTTP route (phase 4) adds `ticket` and `done` around them. */
+/** The events the AI layer produces. The HTTP route adds `ticket` and `done` around them. */
 export type TriageEvent = Extract<StreamEvent, { type: 'metadata' | 'summary_delta' | 'draft_delta' | 'error' }>;
 
 export interface TriageServiceDeps {
@@ -24,7 +24,7 @@ export interface TriageServiceDeps {
   provider: string;
   modelId: string;
   logger: Logger;
-  /** Timeout for each model call. */
+  /** Time budget for each model call, including its transport retries and their backoff. */
   timeoutMs: number;
   /** Transport retries (429/5xx/network) with exponential backoff, done by the AI SDK. */
   maxRetries: number;
@@ -142,7 +142,11 @@ export function createTriageService(deps: TriageServiceDeps): TriageService {
     }
   }
 
-  /** Streams plain text from one model call. Errors inside the stream are surfaced, not swallowed. */
+  /**
+   * Streams plain text from one model call. Errors inside the stream are surfaced, not swallowed.
+   * A stream that ends early (token limit, content filter, dropped connection) or brings no text
+   * also fails: the SDK closes it normally, and only the finish reason tells it from a full answer.
+   */
   async function* streamCall(
     task: 'summary' | 'draft',
     instructions: string,
@@ -161,15 +165,26 @@ export function createTriageService(deps: TriageServiceDeps): TriageService {
         // Errors are read from fullStream below; this only stops the SDK's default console logging.
         onError: () => {},
       });
+      let text = '';
+      let finishReason: string | undefined;
       for await (const part of result.fullStream) {
-        if (part.type === 'text-delta') yield part.text;
-        else if (part.type === 'error') throw part.error;
+        if (part.type === 'text-delta') {
+          text += part.text;
+          yield part.text;
+        } else if (part.type === 'finish') finishReason = part.finishReason;
+        else if (part.type === 'error') throw new ModelStreamError(part.error);
         else if (part.type === 'abort') throw callCtx.signal.reason ?? new Error('Stream aborted');
       }
       callCtx.setUsage(await result.usage);
+      const problems: string[] = [];
+      if (finishReason !== 'stop') problems.push(`incomplete answer (finish reason: ${finishReason ?? 'none'})`);
+      if (text.trim() === '') problems.push('empty answer');
+      if (problems.length > 0) throw new InvalidModelOutputError(problems, text);
       callCtx.succeeded();
     } catch (err) {
-      throw callCtx.failed(err);
+      const failure = callCtx.failed(err);
+      // No feedback retry here: the agent has already seen part of the text.
+      throw failure instanceof InvalidModelOutputError ? new TriageStepError('LLM_INVALID_OUTPUT') : failure;
     }
   }
 

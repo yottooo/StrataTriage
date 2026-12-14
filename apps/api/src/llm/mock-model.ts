@@ -7,19 +7,19 @@ import type {
   LanguageModelV4StreamPart,
   LanguageModelV4Usage,
 } from '@ai-sdk/provider';
-import { findRecording } from './fixtures';
+import { findScripted } from './fixtures';
 
 /**
- * A "recorded model": a real AI SDK provider (MockLanguageModelV4) that replays raw text.
+ * A scripted model: a real AI SDK provider (MockLanguageModelV4) that replays prepared raw text.
  * It reads the same messages a live model would get and answers with unvalidated text,
  * so prompt building, JSON parsing, Zod validation and retries run exactly as with Groq.
  * It holds no classification logic: that would be testing a fake brain, not our pipeline.
  *
  * `[simulate:<trigger>]` in the ticket body makes it fail the way real models fail.
  */
-export const MOCK_MODEL_ID = 'mock-recorded';
+export const MOCK_MODEL_ID = 'mock-scripted';
 
-export type SimulateTrigger = 'fenced' | 'invalid' | 'invalid-always' | 'timeout' | 'ratelimit' | 'error';
+export type SimulateTrigger = 'fenced' | 'invalid' | 'invalid-always' | 'timeout' | 'ratelimit' | 'error' | 'truncated';
 
 export interface MockModelOptions {
   /** Delay between streamed chunks, so streaming is visible in the UI. Use 0 in tests. */
@@ -36,7 +36,7 @@ interface ReadTicket {
   promptChars: number;
 }
 
-const TRIGGERS: readonly SimulateTrigger[] = ['fenced', 'invalid', 'invalid-always', 'timeout', 'ratelimit', 'error'];
+const TRIGGERS: readonly SimulateTrigger[] = ['fenced', 'invalid', 'invalid-always', 'timeout', 'ratelimit', 'error', 'truncated'];
 
 function promptText(prompt: LanguageModelV4Prompt): string {
   return prompt
@@ -79,7 +79,7 @@ export function chunkText(text: string): string[] {
 function providerError(statusCode: 429 | 503): APICallError {
   return new APICallError({
     message: statusCode === 429 ? 'Rate limit exceeded' : 'Service unavailable',
-    url: 'mock://recorded-model',
+    url: 'mock://scripted-model',
     requestBodyValues: {},
     statusCode,
     isRetryable: true,
@@ -105,7 +105,7 @@ async function doGenerate(options: LanguageModelV4CallOptions) {
   if (ticket.trigger === 'timeout') await waitForAbort(options.abortSignal);
   if (ticket.trigger === 'ratelimit') throw providerError(429);
 
-  let text = findRecording(ticket.subject).classify;
+  let text = findScripted(ticket.subject).classify;
   if (ticket.trigger === 'invalid-always' || (ticket.trigger === 'invalid' && !ticket.isRetry)) {
     text = corrupt(text);
   }
@@ -121,8 +121,11 @@ async function doGenerate(options: LanguageModelV4CallOptions) {
 
 function streamFor(options: LanguageModelV4CallOptions, chunkDelayMs: number) {
   const ticket = readTicket(options.prompt);
-  const recording = findRecording(ticket.subject);
-  const text = ticket.isDraft ? recording.draft : recording.summary;
+  const scripted = findScripted(ticket.subject);
+  const fullText = ticket.isDraft ? scripted.draft : scripted.summary;
+  // `[simulate:truncated]` stops the draft halfway, like a model that hits its token limit.
+  const truncated = ticket.trigger === 'truncated' && ticket.isDraft;
+  const text = truncated ? fullText.slice(0, Math.floor(fullText.length / 2)) : fullText;
   const deltas = chunkText(text);
 
   const parts: LanguageModelV4StreamPart[] = [
@@ -143,7 +146,7 @@ function streamFor(options: LanguageModelV4CallOptions, chunkDelayMs: number) {
       { type: 'text-end', id: 'text-1' },
       {
         type: 'finish',
-        finishReason: { unified: 'stop', raw: 'stop' },
+        finishReason: truncated ? { unified: 'length', raw: 'length' } : { unified: 'stop', raw: 'stop' },
         usage: usage(ticket.promptChars, text.length),
       },
     );

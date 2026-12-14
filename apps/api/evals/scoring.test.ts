@@ -35,7 +35,7 @@ function call(task: ModelCallRecord['task'], attempt = 1): ModelCallRecord {
   return {
     requestId: 'r',
     provider: 'mock',
-    model: 'mock-recorded',
+    model: 'mock-scripted',
     promptVersion: 'v',
     task,
     attempt,
@@ -73,7 +73,7 @@ describe('scoring helpers', () => {
   });
 
   it('prices known models and refuses to guess for unknown ones', () => {
-    expect(estimateCostUsd('mock-recorded', 1000, 1000)).toBe(0);
+    expect(estimateCostUsd('mock-scripted', 1000, 1000)).toBe(0);
     expect(estimateCostUsd('some-new-model', 1000, 1000)).toBeUndefined();
   });
 });
@@ -129,7 +129,7 @@ describe('aggregate and report', () => {
   it('fails the gate on a single unflagged error and names the case', () => {
     const card = aggregate(
       [run(QUALITY, outcome()), run({ ...QUALITY, id: 'bad' }, outcome({ assessment: assessment({ category: 'bug' }) }))],
-      'mock-recorded',
+      'mock-scripted',
     );
     expect(card.quality).toMatchObject({ cases: 2, exact: 1, wrong: 1, unflaggedErrors: 1 });
     expect(card.gate.passed).toBe(false);
@@ -137,7 +137,7 @@ describe('aggregate and report', () => {
 
     const report = formatScorecard(card, {
       provider: 'mock',
-      model: 'mock-recorded',
+      model: 'mock-scripted',
       promptVersion: 'v',
       reviewThreshold: 0.6,
       date: '2026-01-01',

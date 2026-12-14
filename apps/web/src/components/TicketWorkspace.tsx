@@ -13,6 +13,7 @@ import { TriagePanel } from './TriagePanel';
 interface TicketWorkspaceProps {
   ticket: Ticket;
   editedDraft: string | undefined;
+  retryDisabled: boolean;
   onCancel: () => void;
   onRetry: () => void;
   onEditDraft: (text: string) => void;
@@ -23,6 +24,7 @@ interface TicketWorkspaceProps {
 export function TicketWorkspace({
   ticket,
   editedDraft,
+  retryDisabled,
   onCancel,
   onRetry,
   onEditDraft,
@@ -58,7 +60,7 @@ export function TicketWorkspace({
       {/* Status first, on every screen size: a failure or a review flag matters more than the classification. */}
       {(ticket.error || ticket.assessment?.needsHumanReview) && (
         <div className="space-y-4">
-          {ticket.error && <TicketErrorAlert error={ticket.error} onRetry={onRetry} />}
+          {ticket.error && <TicketErrorAlert error={ticket.error} onRetry={onRetry} retryDisabled={retryDisabled} />}
           {ticket.assessment && <NeedsReviewBanner assessment={ticket.assessment} />}
         </div>
       )}

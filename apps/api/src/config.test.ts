@@ -30,7 +30,7 @@ describe('loadConfig', () => {
   });
 
   it('does not require a key for the mock and keeps its own model name', () => {
-    expect(modelName(loadConfig({ LLM_MODEL: 'ignored' }))).toBe('mock-recorded');
+    expect(modelName(loadConfig({ LLM_MODEL: 'ignored' }))).toBe('mock-scripted');
   });
 
   it('fails fast with every invalid variable named', () => {

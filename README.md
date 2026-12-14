@@ -2,7 +2,7 @@
 
 An AI-assisted workspace for support agents. When incoming tickets pile up (for example during an outage), reading, classifying and replying to each one by hand becomes the bottleneck. StrataTriage takes a raw ticket, streams back a short summary with structured metadata (urgency, category, sentiment, affected components), and prepares a draft reply. The agent reviews and edits the draft and explicitly confirms it. Nothing is ever sent automatically.
 
-It is a React web app and a Fastify API connected by a Server-Sent Events stream. The model layer runs on the Vercel AI SDK. By default it uses a recorded mock model, so everything runs with **no API key**. A golden-set eval runner checks that wrong answers are always routed to a human.
+It is a React web app and a Fastify API connected by a Server-Sent Events stream. The model layer runs on the Vercel AI SDK. By default it uses a recorded mock model, so everything runs with **no API key**. A real model (Groq) can be switched on with two environment variables. A golden-set eval runner measures whether wrong answers are routed to a human, and fails the run when one is not.
 
 - [Quick start](#quick-start)
 - [A two-minute tour](#a-two-minute-tour)
@@ -91,7 +91,8 @@ The mock model can fail on purpose, like a real model. Add a trigger anywhere in
         │
         ▼
       llm/model.ts   one switch: LLM_PROVIDER → AI SDK LanguageModel
-        └─ mock: MockLanguageModelV4 replaying recorded raw text (same interface as a real provider)
+        ├─ mock (default): MockLanguageModelV4 replaying recorded raw text, no key
+        └─ groq: @ai-sdk/groq calling a real model (LLM_MODEL), needs GROQ_API_KEY
 
  packages/shared   Zod schemas + types for input, ticket, stream events, error codes, health.
                    Imported by both the API and the web app: the single API contract.
@@ -100,14 +101,18 @@ The mock model can fail on purpose, like a real model. Add a trigger anywhere in
 One triage request:
 
 ```
- input ─ safeParse ─▶ classify ─▶ parse JSON ─▶ Zod ──fail──▶ retry once with the Zod errors ─▶ Zod ──fail──▶ error LLM_INVALID_OUTPUT
-                                                 │ ok                                             │ ok
-                                                 ▼                                                ▼
+ input ─ safeParse ─┬─▶ classify (primary, temperature 0) ──────────┐
+                    └─▶ 2 × cross-check (parallel, temperature 0.7) ┤
+                                                                    ▼
                          sanity checks (warnings, needsHumanReview) ─▶ event: metadata
                          summary stream ─▶ event: summary_delta …
                          draft stream (uses the classification) ─▶ event: draft_delta …
                          store ─▶ event: done            (status: streaming → ready_for_review)
  agent edits draft ─▶ POST /confirm ─▶ ready_for_review → confirmed   (409 from any other state)
+
+ each classification:  model ─▶ parse JSON ─▶ Zod ──fail──▶ retry once with the Zod errors ─▶ Zod ──fail──▶ invalid output
+   primary fails                  → typed error event (e.g. LLM_INVALID_OUTPUT), the run ends
+   cross-check fails or disagrees → warning, the ticket goes to human review
 ```
 
 Every notable choice has a short ADR (context → decision → trade-off) in [`docs/DECISIONS.md`](docs/DECISIONS.md).
@@ -122,7 +127,7 @@ Every notable choice has a short ADR (context → decision → trade-off) in [`d
 - **The draft is the agent's.** The draft prompt forbids promising refunds, credits or deadlines that the ticket does not show as approved. The UI never sends anything: the server only records the reply the agent confirms.
 - **Resilience and typed errors.** Transport errors (429, 5xx) are retried with backoff by the SDK (`LLM_MAX_RETRIES`). Each call has a timeout (`LLM_TIMEOUT_MS`) through an `AbortSignal`, and a client disconnect aborts through the same signal. [`llm/errors.ts`](apps/api/src/llm/errors.ts) maps SDK errors to one `ErrorCode` enum in `packages/shared`. Each code has an HTTP status, a retryable flag and a UI message. Raw SDK errors and stack traces never reach the client.
 - **Observability without PII.** Every model call logs one `model_call` record: request id, provider, model, prompt version, task, latency, tokens, attempts and outcome. Ticket bodies are never logged. Anything that has to be logged goes through [`lib/redact.ts`](apps/api/src/lib/redact.ts) first, which masks emails and phone numbers. The same request id is on the `x-request-id` header and on every log line.
-- **The mock is a recorded model, not a fake brain.** [`llm/mock-model.ts`](apps/api/src/llm/mock-model.ts) is an AI SDK `MockLanguageModelV4`. It implements the same provider interface as a real model and returns raw text: recorded responses for the sample tickets, and an honest low-confidence fallback (about 0.4) for anything else. Parsing, validation, retries and sanity checks are shared code, so they run exactly the same for a real provider. Adding one is a single `case` in [`llm/model.ts`](apps/api/src/llm/model.ts).
+- **The mock is a recorded model, not a fake brain.** [`llm/mock-model.ts`](apps/api/src/llm/mock-model.ts) is an AI SDK `MockLanguageModelV4`. It implements the same provider interface as a real model and returns raw text: recorded responses for the sample tickets, and an honest low-confidence fallback (about 0.4) for anything else. Parsing, validation, retries and sanity checks are shared code, so they run exactly the same for Groq. Each provider is a single `case` in [`llm/model.ts`](apps/api/src/llm/model.ts).
 
 ## Testing
 
@@ -133,7 +138,7 @@ npm run lint
 docker compose run --rm test   # all three in a clean container
 ```
 
-130 tests (Vitest): 81 API, 40 web, 9 shared. All run in a few seconds with no network, no API key and no open port.
+141 tests (Vitest): 92 API, 40 web, 9 shared. All run in a few seconds with no network, no API key and no open port.
 
 | Layer | What is covered |
 | ----- | --------------- |
@@ -259,7 +264,7 @@ With `npm run dev`, use `http://localhost:3000` (API directly) or `http://localh
 ## Trade-offs
 
 - **In-memory store.** Tickets are lost on restart, and the API runs as a single instance. The routes depend on a `TicketStore` interface, so a database is one more implementation (ADR-018).
-- **Mock model by default.** Anyone can run the whole system with no key and get deterministic tests. The cost is that the evals measure the pipeline, not model quality, until a real provider is plugged in (ADR-012, ADR-016).
+- **Mock model by default.** Anyone can run the whole system with no key and get deterministic tests. The cost is that the default evals measure the pipeline, not model quality. Measuring a model takes a run with `LLM_PROVIDER=groq` and a key (ADR-012, ADR-016, ADR-020).
 - **SSE over a POST, read with `fetch`.** It is one-way and simple, and it works through nginx with buffering off. `EventSource` cannot POST, and WebSockets would add a second protocol. A dropped stream cannot be resumed: the ticket fails and the agent presses Retry (ADR-017).
 - **One retry with feedback, not a structured-output mode.** Parsing and validation are explicit, visible and identical for every provider. A provider's native JSON mode could cut retries further, but it would tie the code to that provider (ADR-013).
 - **No build step for the API.** `tsx` runs TypeScript directly, and `packages/shared` exports source. This is simpler, at the cost of a slightly slower start (ADR-009).

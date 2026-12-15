@@ -34,7 +34,7 @@ Then pick one option. Options 1 and 2 use the mock model and need **no API key a
 docker compose up --build
 ```
 
-Open http://localhost:8080. The badge in the header should read `mock · mock-scripted · triage-v1`.
+Open http://localhost:8080. The badge in the header should read `mock · mock-scripted · triage-v1`. Port 8080 busy? Run `WEB_PORT=8081 docker compose up --build` and open http://localhost:8081 instead.
 
 Run the tests (typecheck + lint + all tests): `docker compose run --rm test`
 
@@ -83,10 +83,10 @@ docker compose -f docker-compose.dev.yml up --build
 1. Open the web app. The header badge shows the backend: `mock · mock-scripted · triage-v1` (provider · model · prompt version).
 2. Click the **Outage** sample, then **Triage ticket**. The classification arrives first (urgency, category, sentiment, components, confidence). Then the summary and the draft reply stream in word by word.
 3. Edit the draft and press **Confirm reply**. The ticket moves to **Confirmed** in the left-hand list. The confirmed text is stored, and nothing is sent.
-4. Click **New ticket** and try **Vague** and **Prompt injection**. Both show a **Needs human review** banner: the first because the model's confidence is low, the second because the ticket tries to give the AI instructions. The warning comes from a deterministic check, not from the model.
+4. Click **New ticket** and try **Vague** and **Prompt injection**. Both show a **Needs human review** banner. Vague has no scripted answer, so the mock returns its low-confidence fallback (40%); a real model is told to lower its confidence on vague tickets. Prompt injection is flagged because the ticket tries to give the AI instructions; that warning comes from a deterministic check, not from the model.
 5. Try **Simulate timeout**, or press **Cancel** during any stream. You get a typed error with **Retry**, and any text that was cut off is marked **Incomplete**.
 
-> **Writing your own ticket?** The mock does not understand tickets. It replays scripted answers for the sample tickets and finds them by their exact subject. Any other subject gets the same cautious answer on purpose: medium / other, 40% confidence, **Needs human review**. To see your own tickets really classified, use [a real model](#option-3-a-real-model-groq).
+> **Writing your own ticket?** The mock does not understand tickets. It replays scripted answers for the sample tickets, and only when the subject, the message and the customer name are exactly a sample's. Any other or edited ticket gets the same cautious answer on purpose: medium / other, 40% confidence, **Needs human review**. To see your own tickets really classified, use [a real model](#option-3-a-real-model-groq).
 
 The mock model can also fail on purpose, like a real model. Add a trigger anywhere in a ticket body (a real model ignores these):
 
@@ -161,13 +161,13 @@ npm run lint
 docker compose run --rm test   # all three in a clean container
 ```
 
-166 tests (Vitest): 114 API, 43 web, 9 shared. All run in a few seconds with no network, no API key and no open port.
+184 tests (Vitest): 129 API, 46 web, 9 shared. All run in a few seconds with no network and no API key. Only one test opens a port (a random one on 127.0.0.1), because a real socket is the only way to close a connection mid-stream; the rest use `app.inject()`.
 
 | Layer | What is covered |
 | ----- | --------------- |
 | `packages/shared` | Schema limits (lengths, enums, lone surrogates), the stream event union, the ticket list shape |
 | `apps/api` unit | Tolerant JSON parsing, sanity warnings, error mapping, PII redaction, ticket store, config validation. The triage service is tested against the mock with every `[simulate:…]` trigger: event order, the instructions each call gets, the content of the retry prompt, timeout vs cancel, and log lines that contain no ticket text. The real Groq adapter runs over a fake `fetch` for dropped, cut-off and empty streams |
-| `apps/api` routes | `app.inject()` (no open port): SSE event order, 400 before any stream, 404/409/400 on confirm, typed errors for malformed JSON and unknown routes, request ids |
+| `apps/api` routes | `app.inject()`, plus one real-socket test for a client disconnect: SSE event order, 400 before any stream, 404/409/400 on confirm, typed errors for malformed JSON and unknown routes, request ids |
 | `apps/api` evals | Golden-file schema, scoring and the runner itself |
 | `apps/web` | SSE frame parser (split chunks, CRLF, trailing data), HTTP client (Zod validation of every event, abort), session reducer, and App integration tests with Testing Library: validation, stream → edit → confirm, review banner, timeout + Retry without a duplicate, Incomplete, Cancel, Plan reset |
 
@@ -235,7 +235,7 @@ The API validates its environment at startup and exits with a list of every inva
 
 **Using another provider, such as OpenAI.** Only the mock and Groq are supported today, so an OpenAI key will not work as is. I left OpenAI out because I have not tested it against the real API. Adding it is a small change: install `@ai-sdk/openai`, add `openai` to the provider list in [`packages/shared/src/health.ts`](packages/shared/src/health.ts), add `OPENAI_API_KEY` and a default model in [`config.ts`](apps/api/src/config.ts), add one `case` in [`llm/model.ts`](apps/api/src/llm/model.ts), and pass the key through in the Docker Compose files. The prompts, parsing, validation, retries and UI stay the same. Run `npm run eval` with the new model before relying on it.
 
-Only the API reads configuration. The web bundle contains no secrets and talks to the API through same-origin `/api`. Docker-only variables: `API_PORT` and `WEB_PORT` change the published ports of the dev stack.
+Only the API reads configuration. The web bundle contains no secrets and talks to the API through same-origin `/api`. Docker-only variables: `WEB_PORT` changes the published web port (default `8080` for `docker-compose.yml`, `5173` for the dev stack), and `API_PORT` changes the dev stack's API port.
 
 ## API
 
@@ -247,7 +247,7 @@ Only the API reads configuration. The web bundle contains no secrets and talks t
 | GET    | `/api/tickets/:id`         | `200` ticket, or `404 NOT_FOUND` |
 | POST   | `/api/tickets/:id/confirm` | `{"finalResponse":"…"}` → `200` confirmed ticket. `404` unknown id, `409 INVALID_STATE` unless the ticket is `ready_for_review`, `400` empty reply. Nothing is sent to the customer |
 
-Request and event shapes are the Zod schemas in `packages/shared`. Every failure uses the shared error shape `{code, message, retryable}`. That includes malformed JSON, unknown routes, a body over 1 MB, and an unreachable API (answered by nginx). Only a URL that nginx cannot parse at all (e.g. `%ZZ`) gets nginx's plain 400 page. Every API response carries an `x-request-id` header. The caller's id is reused if one is sent (e.g. by nginx), and the same id is on the API's log lines (`reqId`, and `requestId` on `model_call` records). If a client disconnects mid-stream, the model calls stop and the ticket is stored as failed with `CANCELLED`.
+Request and event shapes are the Zod schemas in `packages/shared`. Every failure uses the shared error shape `{code, message, retryable}`. That includes malformed JSON, unknown routes, a body over 1 MB, and an unreachable API (answered by nginx). Only a URL that nginx cannot parse at all (e.g. `%ZZ`) gets nginx's plain 400 page. Every API response carries an `x-request-id` header. The caller's id is reused if one is sent (e.g. by nginx) and it looks like an id (up to 128 letters, digits, `.`, `_`, `:` or `-`); anything else is replaced with a fresh one, so a client cannot write arbitrary text into the logs. nginx applies the same rule and also sends security headers (CSP, `nosniff`, `X-Frame-Options`). and the same id is on the API's log lines (`reqId`, and `requestId` on `model_call` records). If a client disconnects mid-stream, the model calls stop and the ticket is stored as failed with `CANCELLED`.
 
 | `ErrorCode`          | HTTP | Retryable |
 | -------------------- | ---- | --------- |
@@ -266,7 +266,7 @@ Try it with the Docker stack running (`curl -N` prints events as they arrive):
 ```bash
 curl -N -X POST http://localhost:8080/api/tickets/triage -H "Content-Type: application/json" \
   -d '{"subject":"API returning 500 for all requests","body":"Since about 10:00 UTC every call to your REST API returns HTTP 500. Our checkout and the admin dashboard are both down. This is blocking all of our customers, please advise ASAP.","customerName":"Ana Petrova","customerTier":"enterprise"}'
-# the mock picks its scripted answer by subject: this is the Outage sample, other subjects get the low-confidence fallback
+# the mock answers only the unedited samples: this is the Outage sample; change the subject, message or customer name and you get the low-confidence fallback
 # add [simulate:timeout|ratelimit|error|truncated|invalid|invalid-always|fenced] to the body to exercise a failure path
 curl http://localhost:8080/api/tickets
 curl -X POST http://localhost:8080/api/tickets/<id>/confirm -H "Content-Type: application/json" -d '{"finalResponse":"Hi, we are on it."}'

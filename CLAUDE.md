@@ -35,7 +35,7 @@ docker compose -f docker-compose.dev.yml up --build   # hot reload in containers
 - **Typed errors only.** Every client-visible failure is an `ApiErrorBody` with an `ErrorCode`. Raw SDK or stack-trace errors never reach the client.
 - **Validate at the boundary.** Route handlers call `schema.safeParse()` explicitly. Model output is parsed and validated with Zod before use, and is never trusted as-is.
 - **The mock model takes the same path as a real model.** It returns raw text through the AI SDK provider interface. Parsing, validation, retries and sanity checks live in the triage layer and run identically for every provider. Do not put "intelligence" in the mock.
-- **Inject dependencies** through `buildApp(deps)` (config, model, store). Tests use `app.inject()`, not a live port.
+- **Inject dependencies** through `buildApp(deps)` (config, model, store). Tests use `app.inject()`, not a live port (the one exception is the client-disconnect test, which needs a real socket).
 - **No secrets or PII in logs.** Log metadata (request id, provider, model, latency, tokens, outcome), never raw ticket bodies or emails.
 - **Evals gate safety, not accuracy.** Golden labels are what a careful human agent would choose. Never edit them, or the mock, to make a run pass. Add a case to `apps/api/evals/golden.json` for every new failure mode.
 - TypeScript is pinned to `~6.0.3` (typescript-eslint does not support TS 7 yet).

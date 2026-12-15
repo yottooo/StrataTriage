@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import {
   ApiErrorBodySchema,
   StreamEventSchema,
+  SAMPLE_TICKETS,
   TicketListResponseSchema,
   TicketSchema,
   type StreamEvent,
@@ -15,12 +16,8 @@ import { silentLogger } from '../lib/model-call-logger';
 import { InMemoryTicketStore } from '../store/ticket-store';
 import { createTriageService } from '../triage/triage-service';
 
-const OUTAGE: TicketInput = {
-  subject: 'API returning 500 for all requests',
-  body: 'Since about 10:00 UTC every call to your REST API returns HTTP 500.',
-  customerName: 'Ana Petrova',
-  customerTier: 'enterprise',
-};
+/** The Outage sample: the demo model has a scripted answer for it. */
+const OUTAGE: TicketInput = SAMPLE_TICKETS.find((s) => s.id === 'outage')!.input;
 
 const withTrigger = (trigger: string): TicketInput => ({ ...OUTAGE, body: `${OUTAGE.body} [simulate:${trigger}]` });
 

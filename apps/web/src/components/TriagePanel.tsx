@@ -3,7 +3,6 @@ import type { Ticket } from '@strata/shared';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
-import { Separator } from '@/components/ui/separator';
 import { Skeleton } from '@/components/ui/skeleton';
 import { CATEGORY_LABEL, SENTIMENT_STYLE, URGENCY_STYLE } from './labels';
 
@@ -20,7 +19,7 @@ export function TriagePanel({ ticket }: { ticket: Ticket }) {
   const metadata = ticket.assessment?.metadata;
 
   return (
-    <Card role="region" aria-label="Triage"aria-busy={!metadata && ticket.status === 'streaming'}>
+    <Card role="region" aria-label="Triage" aria-busy={!metadata && ticket.status === 'streaming'}>
       <CardHeader>
         <CardTitle className="text-sm">Triage</CardTitle>
       </CardHeader>
@@ -63,22 +62,22 @@ export function TriagePanel({ ticket }: { ticket: Ticket }) {
                 )}
               </dd>
             </div>
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <dt className="text-xs text-muted-foreground">Confidence</dt>
-                <dd className="text-sm tabular-nums">{Math.round(metadata.confidence * 100)}%</dd>
-              </div>
-              <Progress value={metadata.confidence * 100} aria-label="Model confidence" />
+            {/* A <div> inside a <dl> may hold only <dt> and <dd>, so the bar sits inside the <dd>. */}
+            <div className="flex items-center justify-between gap-3">
+              <dt className="text-xs text-muted-foreground">Confidence</dt>
+              <dd className="flex items-center gap-2 text-sm tabular-nums">
+                <Progress value={metadata.confidence * 100} aria-label="Model confidence" className="w-24" />
+                {Math.round(metadata.confidence * 100)}%
+              </dd>
             </div>
-            <Separator />
-            <div className="space-y-1">
+            <div className="space-y-1 border-t pt-3">
               <dt className="text-xs text-muted-foreground">Reasoning</dt>
               <dd className="text-sm leading-relaxed">{metadata.reasoning}</dd>
             </div>
-            {ticket.promptVersion && (
-              <p className="pt-1 text-[11px] text-muted-foreground">Prompt {ticket.promptVersion}</p>
-            )}
           </dl>
+        )}
+        {metadata && ticket.promptVersion && (
+          <p className="pt-4 text-[11px] text-muted-foreground">Prompt {ticket.promptVersion}</p>
         )}
       </CardContent>
     </Card>

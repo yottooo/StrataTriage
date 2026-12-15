@@ -24,6 +24,7 @@ RUN npm run build -w apps/web
 # ---- web: nginx serves the bundle and proxies /api to the api service
 FROM nginx:1.29-alpine AS web
 COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
+COPY docker/security-headers.conf /etc/nginx/snippets/security-headers.conf
 COPY --from=web-build /app/apps/web/dist /usr/share/nginx/html
 EXPOSE 80
 

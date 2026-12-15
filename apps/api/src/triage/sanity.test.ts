@@ -17,8 +17,17 @@ describe('assess', () => {
     expect(assess(INPUT, META, 0.6)).toEqual({ metadata: META, warnings: [], needsHumanReview: false });
   });
 
-  it('flags low confidence for review', () => {
-    expect(assess(INPUT, { ...META, confidence: 0.5 }, 0.6).needsHumanReview).toBe(true);
+  it('flags low confidence for review, but not confidence exactly at the threshold', () => {
+    expect(assess(INPUT, { ...META, confidence: 0.59 }, 0.6).needsHumanReview).toBe(true);
+    expect(assess(INPUT, { ...META, confidence: 0.6 }, 0.6).needsHumanReview).toBe(false);
+  });
+
+  it.each(['high', 'critical'] as const)('accepts an outage with %s urgency', (urgency) => {
+    expect(assess(INPUT, { ...META, urgency }, 0.6).warnings).toEqual([]);
+  });
+
+  it('warns about an outage with medium urgency', () => {
+    expect(assess(INPUT, { ...META, urgency: 'medium' }, 0.6).warnings).toEqual([WARNINGS.outageLowUrgency]);
   });
 
   it('warns about an outage with low urgency but does not change the urgency', () => {

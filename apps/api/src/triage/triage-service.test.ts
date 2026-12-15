@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { TriageAssessmentSchema, type TicketInput } from '@strata/shared';
+import { SAMPLE_TICKETS, TriageAssessmentSchema, type TicketInput } from '@strata/shared';
 import { createMockModel } from '../llm/mock-model';
 import { findScripted } from '../llm/fixtures';
 import type { Logger } from '../lib/model-call-logger';
@@ -7,12 +7,14 @@ import { CLASSIFY_INSTRUCTIONS, DRAFT_INSTRUCTIONS, SUMMARY_INSTRUCTIONS } from 
 import { WARNINGS } from './sanity';
 import { createTriageService, type TriageEvent, type TriageServiceDeps } from './triage-service';
 
-const OUTAGE: TicketInput = {
-  subject: 'API returning 500 for all requests',
-  body: 'Since about 10:00 UTC every call to your REST API returns HTTP 500. Contact ana@example.com or +1 415 555 0100.',
-  customerName: 'Ana Petrova',
-  customerTier: 'enterprise',
+const sample = (id: string): TicketInput => {
+  const found = SAMPLE_TICKETS.find((s) => s.id === id);
+  if (!found) throw new Error(`no sample ${id}`);
+  return found.input;
 };
+
+/** The Outage sample: the demo model has a scripted answer for it. */
+const OUTAGE = sample('outage');
 
 function withTrigger(trigger: string, base: TicketInput = OUTAGE): TicketInput {
   return { ...base, body: `${base.body} [simulate:${trigger}]` };
@@ -67,7 +69,7 @@ describe('triage service (mock model through the AI SDK)', () => {
       needsHumanReview: false,
       warnings: [],
     });
-    const scripted = findScripted(OUTAGE.subject);
+    const scripted = findScripted(OUTAGE);
     expect(text(events, 'summary_delta')).toBe(scripted.summary);
     expect(text(events, 'draft_delta')).toBe(scripted.draft);
   });
@@ -107,8 +109,10 @@ describe('triage service (mock model through the AI SDK)', () => {
       .doGenerateCalls;
     expect(calls).toHaveLength(2);
     const retryPrompt = JSON.stringify(calls[1]?.prompt);
-    expect(retryPrompt).toContain('urgency');
     expect(retryPrompt).toContain('Your answer was not valid');
+    // The Zod problem itself, not just the echoed answer (which always mentions "urgency").
+    expect(retryPrompt).toMatch(/- urgency: Invalid option/);
+    expect(retryPrompt).toContain(String.raw`\"urgency\":\"urgent\"`); // the echoed invalid answer
   });
 
   it('gives up after the retry with a typed LLM_INVALID_OUTPUT, never unvalidated data', async () => {
@@ -139,7 +143,7 @@ describe('triage service (mock model through the AI SDK)', () => {
     const events = await run(setup().service, withTrigger('error'));
     const summary = text(events, 'summary_delta');
     expect(summary.length).toBeGreaterThan(0);
-    expect(summary.length).toBeLessThan(findScripted(OUTAGE.subject).summary.length);
+    expect(summary.length).toBeLessThan(findScripted(OUTAGE).summary.length);
     expect(events.some((e) => e.type === 'draft_delta')).toBe(false);
     expect(lastError(events)?.code).toBe('LLM_UNAVAILABLE');
   });
@@ -148,7 +152,7 @@ describe('triage service (mock model through the AI SDK)', () => {
     const events = await run(setup().service, withTrigger('truncated'));
     const draft = text(events, 'draft_delta');
     expect(draft.length).toBeGreaterThan(0);
-    expect(draft.length).toBeLessThan(findScripted(OUTAGE.subject).draft.length);
+    expect(draft.length).toBeLessThan(findScripted(OUTAGE).draft.length);
     expect(lastError(events)).toMatchObject({ code: 'LLM_INVALID_OUTPUT', retryable: true });
   });
 
@@ -175,6 +179,18 @@ describe('triage service (mock model through the AI SDK)', () => {
     expect(text(events, 'draft_delta')).not.toMatch(/refund (?:has been|is) approved/i);
   });
 
+  it.each([
+    ['a different message', { body: 'Just wanted to say thanks, everything works great today!' }],
+    ['a different customer', { customerName: 'Bob' }],
+  ])('does not give a sample subject with %s the scripted answer', async (_case, change) => {
+    const events = await run(setup().service, { ...OUTAGE, ...change });
+    expect(events[0]).toMatchObject({
+      type: 'metadata',
+      assessment: { needsHumanReview: true, metadata: { category: 'other', confidence: 0.4 } },
+    });
+    expect(text(events, 'draft_delta')).not.toContain('Ana');
+  });
+
   it('sends an unknown ticket to human review with low confidence', async () => {
     const events = await run(setup().service, {
       subject: 'It does not work',
@@ -188,7 +204,8 @@ describe('triage service (mock model through the AI SDK)', () => {
 
   it('logs one line per model call with metadata only, never the ticket text', async () => {
     const { service, logger } = setup();
-    await run(service, withTrigger('invalid'));
+    const pii = 'Our checkout is down. Contact ana@example.com or +1 415 555 0100.';
+    await run(service, { ...OUTAGE, body: `${pii} [simulate:invalid]` });
 
     const lines = [...logger.info.mock.calls, ...logger.warn.mock.calls].map(([obj]) => obj as Record<string, unknown>);
     expect(lines.map((l) => `${l.task}#${l.attempt}:${l.outcome}`)).toEqual(
@@ -199,6 +216,6 @@ describe('triage service (mock model through the AI SDK)', () => {
     const logged = JSON.stringify(lines);
     expect(logged).not.toContain('ana@example.com');
     expect(logged).not.toContain('555');
-    expect(logged).not.toContain('REST API returns HTTP 500');
+    expect(logged).not.toContain('Our checkout is down');
   });
 });

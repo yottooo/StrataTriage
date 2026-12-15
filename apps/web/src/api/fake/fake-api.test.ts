@@ -1,5 +1,4 @@
-import { StreamEventSchema, type StreamEvent, type TicketInput } from '@strata/shared';
-import { SAMPLE_TICKETS } from '@/samples';
+import { SAMPLE_TICKETS, StreamEventSchema, type StreamEvent, type TicketInput } from '@strata/shared';
 import { ApiError } from '../triage-api';
 import { createFakeApi } from './fake-api';
 

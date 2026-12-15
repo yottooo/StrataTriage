@@ -1,6 +1,10 @@
-import type { TicketInput } from '@strata/shared';
+import type { TicketInput } from './ticket';
 
-/** Example tickets the agent can load with one click. They cover the main paths. */
+/**
+ * Example tickets the agent can load with one click. They cover the main paths.
+ * They live in the shared package because the API's demo model and the web app's fake transport
+ * have scripted answers for exactly these tickets (see `findSample`).
+ */
 export interface SampleTicket {
   id: string;
   label: string;
@@ -61,8 +65,26 @@ export const SAMPLE_TICKETS: SampleTicket[] = [
     label: 'Simulate timeout',
     input: {
       subject: 'Webhook deliveries delayed',
-      body: 'Our webhook deliveries are arriving 10+ minutes late since this morning. [simulate:timeout]',
+      body: 'Our webhook deliveries are arriving 10+ minutes late since this morning. Our order sync depends on them. [simulate:timeout]',
       customerTier: 'pro',
     },
   },
 ];
+
+/** A `[simulate:<trigger>]` marker: an instruction to the demo model, not part of the ticket. */
+const SIMULATE_MARKER = /\[simulate:[\w-]+\]/gi;
+
+const normalise = (text: string | undefined) => (text ?? '').replace(SIMULATE_MARKER, '').trim();
+
+/**
+ * The sample this input is, or undefined. Subject, message and customer name must all match
+ * (ignoring `[simulate:…]` markers), so an edited sample is treated as a new ticket.
+ */
+export function findSample(input: Pick<TicketInput, 'subject' | 'body' | 'customerName'>): SampleTicket | undefined {
+  return SAMPLE_TICKETS.find(
+    (sample) =>
+      normalise(sample.input.subject) === normalise(input.subject) &&
+      normalise(sample.input.body) === normalise(input.body) &&
+      normalise(sample.input.customerName) === normalise(input.customerName),
+  );
+}

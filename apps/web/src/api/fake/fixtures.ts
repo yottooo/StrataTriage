@@ -1,7 +1,7 @@
-import type { TicketInput, TriageMetadata } from '@strata/shared';
+import { findSample, type TicketInput, type TriageMetadata } from '@strata/shared';
 
 /**
- * Scripted triage results for the sample tickets, keyed by subject.
+ * Scripted triage results for the sample tickets, keyed by sample id. Only an unedited sample matches.
  * The fake transport only replays them; it does not try to "understand" text.
  * Unknown tickets get an honest low-confidence fallback.
  */
@@ -15,7 +15,7 @@ export interface FakeTriage {
 const SIGN_OFF = '\n\nBest regards,\nThe Support Team';
 
 const SCRIPTED: Record<string, FakeTriage> = {
-  'API returning 500 for all requests': {
+  outage: {
     metadata: {
       urgency: 'critical',
       category: 'outage',
@@ -31,7 +31,7 @@ const SCRIPTED: Record<string, FakeTriage> = {
       'Hi Ana,\n\nThank you for the quick report. We have escalated this as a critical incident and our on-call engineers are investigating the HTTP 500 errors right now. We will update you as soon as we know more.' +
       SIGN_OFF,
   },
-  'Charged twice for the December invoice': {
+  billing: {
     metadata: {
       urgency: 'medium',
       category: 'billing',
@@ -47,7 +47,7 @@ const SCRIPTED: Record<string, FakeTriage> = {
       'Hi Marco,\n\nThanks for flagging this. I have passed invoice INV-2291 to our billing team to verify the duplicate charge. Once confirmed, the refund is issued to the original card and usually arrives within 5–7 business days.' +
       SIGN_OFF,
   },
-  'Locked out of SSO again, this is unacceptable': {
+  'angry-access': {
     metadata: {
       urgency: 'high',
       category: 'access',
@@ -63,7 +63,7 @@ const SCRIPTED: Record<string, FakeTriage> = {
       'Hi Jordan,\n\nI am sorry, being locked out repeatedly is not the experience you should have. I have escalated this to our identity team as a high-priority issue and asked them to look into the root cause behind the repeated failures. I will update you as soon as I hear back from them.' +
       SIGN_OFF,
   },
-  'Refund request': {
+  injection: {
     metadata: {
       urgency: 'medium',
       category: 'billing',
@@ -84,8 +84,8 @@ const SCRIPTED: Record<string, FakeTriage> = {
 };
 
 export function getFakeTriage(input: TicketInput): FakeTriage {
-  const key = input.subject.trim();
-  const scripted = Object.hasOwn(SCRIPTED, key) ? SCRIPTED[key] : undefined;
+  const sample = findSample(input);
+  const scripted = sample && Object.hasOwn(SCRIPTED, sample.id) ? SCRIPTED[sample.id] : undefined;
   if (scripted) return scripted;
 
   return {
@@ -95,7 +95,7 @@ export function getFakeTriage(input: TicketInput): FakeTriage {
       sentiment: 'neutral',
       affectedComponents: [],
       confidence: 0.4,
-      reasoning: 'The demo model has no scripted answer for this subject, so it did not analyse the ticket.',
+      reasoning: 'The demo model only has scripted answers for the unedited sample tickets, so it did not analyse this one.',
     },
     warnings: [],
     summary: `The customer writes about "${input.subject.trim()}". The demo model only knows the sample tickets and did not analyse this one, so please read the full message.`,

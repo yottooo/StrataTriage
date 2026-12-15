@@ -122,6 +122,47 @@ describe('App', () => {
     expect(within(sidebar).queryByText('Cancelled')).not.toBeInTheDocument();
   });
 
+  it('moves focus to the ticket after a submit, and to the first invalid field when the form is wrong', async () => {
+    const user = setup();
+    await user.click(screen.getByRole('button', { name: /triage ticket/i }));
+    expect(screen.getByLabelText('Subject')).toHaveFocus();
+
+    await submitSample(user, 'Billing');
+    expect(await screen.findByRole('heading', { name: 'Charged twice for the December invoice' })).toHaveFocus();
+  });
+
+  it('keeps the draft read-only until the stream has finished', async () => {
+    const user = setup({ chunkDelayMs: 15, classifyDelayMs: 0 });
+    await submitSample(user, 'Billing');
+
+    expect(await screen.findByText('AI is drafting…', {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.getByLabelText('Draft reply')).toHaveAttribute('readonly');
+    await screen.findByRole('button', { name: /confirm reply/i }, { timeout: 5000 });
+    expect(screen.getByLabelText('Draft reply')).not.toHaveAttribute('readonly');
+  });
+
+  it('fails a ticket whose stream closes without a done or error event', async () => {
+    const user = userEvent.setup();
+    const api = createFakeApi({ chunkDelayMs: 0, classifyDelayMs: 0 });
+    render(
+      <App
+        api={{
+          ...api,
+          async *triage(input, signal) {
+            for await (const event of api.triage(input, signal)) {
+              if (event.type === 'summary_delta') return; // the connection drops mid-stream
+              yield event;
+            }
+          },
+        }}
+      />,
+    );
+    await submitSample(user, 'Billing');
+
+    expect(await screen.findByText(/The stream ended unexpectedly/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /confirm reply/i })).not.toBeInTheDocument();
+  });
+
   it('marks a summary cut off by a mid-stream failure as incomplete', async () => {
     const user = setup();
     await user.type(screen.getByLabelText('Subject'), 'Broken mid-stream');

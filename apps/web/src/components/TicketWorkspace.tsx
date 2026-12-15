@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import type { Ticket } from '@strata/shared';
 import { Square } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -32,6 +33,11 @@ export function TicketWorkspace({
   onConfirm,
 }: TicketWorkspaceProps) {
   const { input } = ticket;
+  const headingRef = useRef<HTMLHeadingElement>(null);
+
+  // The workspace is remounted per ticket (see App), so this runs once per opened ticket: after a submit
+  // the form that held focus is gone, and without this focus would fall back to <body>.
+  useEffect(() => headingRef.current?.focus(), []);
   const customer = [input.customerName, input.customerTier && TIER_LABEL[input.customerTier]]
     .filter(Boolean)
     .join(' · ');
@@ -41,7 +47,7 @@ export function TicketWorkspace({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 space-y-1">
           {/* overflow-wrap:anywhere breaks long unbroken strings (pasted URLs, IDs) instead of clipping them. */}
-          <h2 className="text-lg font-semibold tracking-tight [overflow-wrap:anywhere]">{input.subject}</h2>
+          <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold tracking-tight outline-none [overflow-wrap:anywhere]">{input.subject}</h2>
           <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
             {customer || 'Unknown customer'} · received {formatTime(ticket.createdAt)}
           </p>

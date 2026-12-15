@@ -16,7 +16,7 @@ export function formatSseFrame(event: StreamEvent): string {
 /**
  * Takes the response over from Fastify and opens a Server-Sent Events stream.
  * After `hijack()` Fastify no longer sends a reply for this request: we write to the
- * raw Node response ourselves, like `res.write()` in Express.
+ * raw Node response ourselves.
  */
 export function openSse(reply: FastifyReply): SseStream {
   reply.hijack();

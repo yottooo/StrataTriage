@@ -18,16 +18,23 @@ export interface AppDeps {
 
 const REQUEST_ID_HEADER = 'x-request-id';
 
+/** A caller's id is reused only if it looks like an id: no control characters, no log-sized values. */
+const SAFE_REQUEST_ID = /^[\w.:-]{1,128}$/;
+
 /**
  * Builds the app without listening on a port, so tests drive it in memory with `app.inject()`.
- * Dependencies come in as arguments (like passing them to an Express app factory), never as globals.
+ * Dependencies come in as arguments, never as globals.
  */
 export function buildApp({ config, triage, store = new InMemoryTicketStore() }: AppDeps): FastifyInstance {
   const app = Fastify({
     logger: { level: config.LOG_LEVEL },
-    // Reuse a caller's request id (e.g. from nginx) or create one. It appears on every log line as reqId.
-    requestIdHeader: REQUEST_ID_HEADER,
-    genReqId: () => randomUUID(),
+    // Reuse a caller's request id (e.g. from nginx) if it is safe, otherwise create one.
+    // It appears on every log line as reqId. Fastify's own header reuse would accept any value.
+    requestIdHeader: false,
+    genReqId: (request) => {
+      const sent = request.headers[REQUEST_ID_HEADER];
+      return typeof sent === 'string' && SAFE_REQUEST_ID.test(sent) ? sent : randomUUID();
+    },
   });
 
   // Echo the id back so a user-reported problem can be matched to the server logs.

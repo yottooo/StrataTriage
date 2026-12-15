@@ -19,7 +19,7 @@ export function TicketErrorAlert({ error, onRetry, retryDisabled }: TicketErrorA
       <Icon aria-hidden />
       <AlertTitle>{cancelled ? 'Triage cancelled' : 'Triage failed'}</AlertTitle>
       <AlertDescription>
-        {error.message} <span className="font-mono text-xs opacity-70">({error.code})</span>
+        {error.message} <span className="font-mono text-xs">({error.code})</span>
       </AlertDescription>
       {error.retryable && (
         <AlertAction>

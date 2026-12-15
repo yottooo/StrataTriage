@@ -36,7 +36,7 @@ export const ERROR_UI_MESSAGE: Record<ErrorCode, string> = {
   CANCELLED: 'Triage was cancelled.',
   LLM_TIMEOUT: 'The AI model took too long to respond. Please try again.',
   LLM_RATE_LIMITED: 'The AI model is receiving too many requests. Wait a moment and retry.',
-  LLM_INVALID_OUTPUT: 'The AI model returned an answer we could not trust. Please retry or triage manually.',
+  LLM_INVALID_OUTPUT: 'The AI model returned an incomplete or invalid answer. Please retry.',
   LLM_UNAVAILABLE: 'The AI model is unavailable right now. Please try again later.',
   INTERNAL: 'Something went wrong on our side. Please try again.',
 };

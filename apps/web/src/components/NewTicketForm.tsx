@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import {
   CUSTOMER_TIERS,
+  SAMPLE_TICKETS,
   TICKET_LIMITS,
   TicketInputSchema,
   type ApiErrorBody,
@@ -15,7 +16,6 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
-import { SAMPLE_TICKETS } from '@/samples';
 import { TIER_LABEL } from './labels';
 
 const NO_TIER = 'none';
@@ -61,6 +61,9 @@ export function NewTicketForm({ onSubmit, busy, submitError, demoModel }: NewTic
         fieldErrors[field] ??= issue.message;
       }
       setErrors(fieldErrors);
+      // Move focus to the first invalid field; its error is linked with aria-describedby, so it is read out.
+      const first = (['subject', 'body', 'customerName'] as const).find((field) => fieldErrors[field]);
+      if (first) document.getElementById(first)?.focus();
       return;
     }
     setErrors({});
@@ -83,7 +86,7 @@ export function NewTicketForm({ onSubmit, busy, submitError, demoModel }: NewTic
               <Info aria-hidden />
               <AlertTitle>Demo model: only the sample tickets have prepared answers</AlertTitle>
               <AlertDescription>
-                Answers are scripted and looked up by subject. Any other ticket gets the same low-confidence result. To
+                Answers are scripted for the unedited samples. Any other or edited ticket gets the same low-confidence result. To
                 triage your own tickets, set LLM_PROVIDER=groq and GROQ_API_KEY (see the README).
               </AlertDescription>
             </Alert>

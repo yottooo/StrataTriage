@@ -45,4 +45,13 @@ describe('api app', () => {
     });
     expect(forwarded.headers['x-request-id']).toBe('trace-123');
   });
+
+  it.each([
+    ['too long', 'a'.repeat(129)],
+    ['with control characters', 'evil\tid'],
+    ['with spaces', 'two words'],
+  ])('replaces a caller request id that is %s with a fresh one', async (_case, sent) => {
+    const res = await build().inject({ method: 'GET', url: '/api/health', headers: { 'x-request-id': sent } });
+    expect(res.headers['x-request-id']).toMatch(/^[0-9a-f-]{36}$/);
+  });
 });

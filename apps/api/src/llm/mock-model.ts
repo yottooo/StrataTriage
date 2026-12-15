@@ -28,6 +28,8 @@ export interface MockModelOptions {
 
 interface ReadTicket {
   subject: string;
+  customerName: string | undefined;
+  body: string;
   trigger: SimulateTrigger | undefined;
   /** True when the prompt carries a classification, i.e. this is the draft call. */
   isDraft: boolean;
@@ -54,6 +56,8 @@ function readTicket(prompt: LanguageModelV4Prompt): ReadTicket {
   const raw = /\[simulate:([\w-]+)\]/i.exec(ticket)?.[1]?.toLowerCase();
   return {
     subject: /^Subject: (.*)$/m.exec(ticket)?.[1] ?? '',
+    customerName: /^Customer: (.*)$/m.exec(ticket)?.[1],
+    body: /\nBody:\n([\s\S]*)$/.exec(ticket)?.[1] ?? '',
     trigger: TRIGGERS.find((t) => t === raw),
     isDraft: text.includes('<classification>'),
     isRetry: prompt.some((m) => m.role === 'assistant'),
@@ -105,7 +109,7 @@ async function doGenerate(options: LanguageModelV4CallOptions) {
   if (ticket.trigger === 'timeout') await waitForAbort(options.abortSignal);
   if (ticket.trigger === 'ratelimit') throw providerError(429);
 
-  let text = findScripted(ticket.subject).classify;
+  let text = findScripted(ticket).classify;
   if (ticket.trigger === 'invalid-always' || (ticket.trigger === 'invalid' && !ticket.isRetry)) {
     text = corrupt(text);
   }
@@ -121,7 +125,7 @@ async function doGenerate(options: LanguageModelV4CallOptions) {
 
 function streamFor(options: LanguageModelV4CallOptions, chunkDelayMs: number) {
   const ticket = readTicket(options.prompt);
-  const scripted = findScripted(ticket.subject);
+  const scripted = findScripted(ticket);
   const fullText = ticket.isDraft ? scripted.draft : scripted.summary;
   // `[simulate:truncated]` stops the draft halfway, like a model that hits its token limit.
   const truncated = ticket.trigger === 'truncated' && ticket.isDraft;

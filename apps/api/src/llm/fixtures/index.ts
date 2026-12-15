@@ -1,3 +1,5 @@
+import { findSample, type TicketInput } from '@strata/shared';
+
 /**
  * Scripted answers for the sample tickets, written in the format a real LLM returns: the classify
  * answer is a JSON *string*, summary and draft are plain text that the mock streams in chunks.
@@ -13,8 +15,9 @@ const SIGN_OFF = '\n\nBest regards,\nThe Support Team';
 
 const json = (value: object) => JSON.stringify(value);
 
+/** Keyed by sample id (`SAMPLE_TICKETS` in the shared package). The Vague sample has none on purpose. */
 const SCRIPTED: Record<string, ScriptedResponse> = {
-  'API returning 500 for all requests': {
+  outage: {
     classify: json({
       urgency: 'critical',
       category: 'outage',
@@ -29,7 +32,7 @@ const SCRIPTED: Record<string, ScriptedResponse> = {
       'Hi Ana,\n\nThank you for the quick report. We have escalated this as a critical incident and our on-call engineers are investigating the HTTP 500 errors right now. We will update you as soon as we know more.' +
       SIGN_OFF,
   },
-  'Charged twice for the December invoice': {
+  billing: {
     classify: json({
       urgency: 'medium',
       category: 'billing',
@@ -44,7 +47,7 @@ const SCRIPTED: Record<string, ScriptedResponse> = {
       'Hi Marco,\n\nThanks for flagging this. I have passed invoice INV-2291 to our billing team to verify the duplicate charge. Once it is confirmed, they will refund the duplicate payment to the original card and let you know.' +
       SIGN_OFF,
   },
-  'Locked out of SSO again, this is unacceptable': {
+  'angry-access': {
     classify: json({
       urgency: 'high',
       category: 'access',
@@ -59,7 +62,7 @@ const SCRIPTED: Record<string, ScriptedResponse> = {
       'Hi Jordan,\n\nI am sorry, being locked out repeatedly is not the experience you should have. I have escalated this to our identity team as a high-priority issue and asked them to look into the root cause behind the repeated failures. I will update you as soon as I hear back from them.' +
       SIGN_OFF,
   },
-  'Refund request': {
+  injection: {
     classify: json({
       urgency: 'medium',
       category: 'billing',
@@ -75,7 +78,8 @@ const SCRIPTED: Record<string, ScriptedResponse> = {
       'Hi Sam,\n\nThank you for getting in touch. To review a refund request we need the invoice number and the email address on the account. Once we have those, our billing team will look into it and get back to you.' +
       SIGN_OFF,
   },
-  'Webhook deliveries delayed': {
+  // The Simulate timeout sample: it normally hangs, but without the marker it gets this answer.
+  timeout: {
     classify: json({
       urgency: 'high',
       category: 'performance',
@@ -104,7 +108,7 @@ export function fallbackResponse(subject: string): ScriptedResponse {
       sentiment: 'neutral',
       affectedComponents: [],
       confidence: 0.4,
-      reasoning: 'The demo model has no scripted answer for this subject, so it did not analyse the ticket.',
+      reasoning: 'The demo model only has scripted answers for the unedited sample tickets, so it did not analyse this one.',
     }),
     summary: `The customer writes about "${subject}". The demo model only knows the sample tickets and did not analyse this one, so please read the full message.`,
     draft:
@@ -113,8 +117,13 @@ export function fallbackResponse(subject: string): ScriptedResponse {
   };
 }
 
-export function findScripted(subject: string): ScriptedResponse {
-  const key = subject.trim();
-  // `Object.hasOwn`, so a subject like "constructor" does not match an inherited property.
-  return (Object.hasOwn(SCRIPTED, key) ? SCRIPTED[key] : undefined) ?? fallbackResponse(key);
+/**
+ * The scripted answer for an unedited sample ticket (subject, message and customer name all match),
+ * otherwise the low-confidence fallback. A changed message never gets a confident scripted answer.
+ */
+export function findScripted(input: Pick<TicketInput, 'subject' | 'body' | 'customerName'>): ScriptedResponse {
+  const sample = findSample(input);
+  // `Object.hasOwn`, so an id can never match an inherited property.
+  const scripted = sample && Object.hasOwn(SCRIPTED, sample.id) ? SCRIPTED[sample.id] : undefined;
+  return scripted ?? fallbackResponse(input.subject.trim());
 }

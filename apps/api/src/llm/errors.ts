@@ -1,5 +1,5 @@
 import { APICallError, RetryError } from 'ai';
-import { ERROR_UI_MESSAGE, RETRYABLE_CODES, type ApiErrorBody, type ErrorCode } from '@strata/shared';
+import type { ErrorCode } from '@strata/shared';
 
 /** The model answered, but the answer is unusable: it fails validation, is empty or was cut off. */
 export class InvalidModelOutputError extends Error {
@@ -32,9 +32,7 @@ export interface AbortState {
   cancelled: boolean;
 }
 
-export function errorBody(code: ErrorCode): ApiErrorBody {
-  return { code, message: ERROR_UI_MESSAGE[code], retryable: RETRYABLE_CODES.has(code) };
-}
+export { errorBody } from '@strata/shared';
 
 function codeForProviderError(err: unknown): ErrorCode {
   if (APICallError.isInstance(err)) {

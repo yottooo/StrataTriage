@@ -57,3 +57,8 @@ export const ApiErrorBodySchema = z.object({
   retryable: z.boolean(),
 });
 export type ApiErrorBody = z.infer<typeof ApiErrorBodySchema>;
+
+/** The client-visible body for a code: the shared UI message (unless a more specific one is given) and its retryable flag. */
+export function errorBody(code: ErrorCode, message: string = ERROR_UI_MESSAGE[code]): ApiErrorBody {
+  return { code, message, retryable: RETRYABLE_CODES.has(code) };
+}

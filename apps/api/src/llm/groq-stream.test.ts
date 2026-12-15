@@ -1,6 +1,6 @@
 import { createGroq } from '@ai-sdk/groq';
 import { describe, expect, it, vi } from 'vitest';
-import { createTriageService, type TriageEvent } from '../triage/triage-service';
+import { MAX_OUTPUT_TOKENS, createTriageService, type TriageEvent } from '../triage/triage-service';
 
 /**
  * The real Groq adapter over a fake `fetch`. The mock model can only fail the way we scripted it;
@@ -61,7 +61,7 @@ async function triageWith(stream: () => Response) {
   for await (const event of service.triage(input, { signal: new AbortController().signal, requestId: 'req-1' })) {
     events.push(event);
   }
-  return events;
+  return { events, requests: fetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body)) as Record<string, unknown>) };
 }
 
 const errorCode = (events: TriageEvent[]) => {
@@ -71,19 +71,25 @@ const errorCode = (events: TriageEvent[]) => {
 
 describe('Groq adapter stream failures', () => {
   it('finishes without an error when the stream ends with "stop"', async () => {
-    const events = await triageWith(() => sse([textChunk('All good.'), finishChunk('stop')]));
+    const { events } = await triageWith(() => sse([textChunk('All good.'), finishChunk('stop')]));
     expect(events.map((e) => e.type)).toEqual(['metadata', 'summary_delta', 'draft_delta']);
   });
 
+  it('sends the output cap to Groq on every call', async () => {
+    const { requests } = await triageWith(() => sse([textChunk('All good.'), finishChunk('stop')]));
+    expect(requests).toHaveLength(3);
+    expect(requests.every((r) => r.max_tokens === MAX_OUTPUT_TOKENS)).toBe(true);
+  });
+
   it('maps a connection dropped mid-stream to LLM_UNAVAILABLE and keeps the partial text', async () => {
-    const events = await triageWith(() => sse([textChunk('The export')], 'break'));
+    const { events } = await triageWith(() => sse([textChunk('The export')], 'break'));
     expect(events).toContainEqual({ type: 'summary_delta', delta: 'The export' });
     expect(errorCode(events)).toBe('LLM_UNAVAILABLE');
   });
 
   it('maps an error reported inside the stream to LLM_UNAVAILABLE', async () => {
     const error = `data: ${JSON.stringify({ error: { message: 'overloaded', type: 'server_error' } })}\n\n`;
-    expect(errorCode(await triageWith(() => sse([textChunk('The export'), error])))).toBe('LLM_UNAVAILABLE');
+    expect(errorCode((await triageWith(() => sse([textChunk('The export'), error]))).events)).toBe('LLM_UNAVAILABLE');
   });
 
   it.each([
@@ -91,7 +97,7 @@ describe('Groq adapter stream failures', () => {
     ['no finish reason', [textChunk('The export')]],
     ['no text', [finishChunk('stop')]],
   ])('never presents a stream that ends with %s as a finished answer', async (_case, frames) => {
-    const events = await triageWith(() => sse(frames));
+    const { events } = await triageWith(() => sse(frames));
     expect(errorCode(events)).toBe('LLM_INVALID_OUTPUT');
     expect(events.some((e) => e.type === 'draft_delta')).toBe(false);
   });
@@ -100,7 +106,7 @@ describe('Groq adapter stream failures', () => {
     [429, 'LLM_RATE_LIMITED'],
     [401, 'INTERNAL'],
   ])('keeps the code of a %i answered before the stream starts', async (status, code) => {
-    const events = await triageWith(() => Response.json({ error: { message: 'no', type: 'x' } }, { status }));
+    const { events } = await triageWith(() => Response.json({ error: { message: 'no', type: 'x' } }, { status }));
     expect(errorCode(events)).toBe(code);
   });
 });

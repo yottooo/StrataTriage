@@ -1,8 +1,5 @@
 import {
-  ERROR_UI_MESSAGE,
-  RETRYABLE_CODES,
   type ApiErrorBody,
-  type ErrorCode,
   type HealthResponse,
   type StreamEvent,
   type Ticket,
@@ -33,6 +30,4 @@ export class ApiError extends Error {
   }
 }
 
-export function errorBody(code: ErrorCode, message: string = ERROR_UI_MESSAGE[code]): ApiErrorBody {
-  return { code, message, retryable: RETRYABLE_CODES.has(code) };
-}
+export { errorBody } from '@strata/shared';

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { preview, redact } from './redact';
+import { redact } from './redact';
 
 describe('redact', () => {
   it.each([
@@ -16,11 +16,5 @@ describe('redact', () => {
     expect(redact('Invoice INV-2291, 3 users, since 10:00 UTC, HTTP 500')).toBe(
       'Invoice INV-2291, 3 users, since 10:00 UTC, HTTP 500',
     );
-  });
-});
-
-describe('preview', () => {
-  it('redacts, collapses whitespace and truncates', () => {
-    expect(preview('Hi   from a@b.co\n\n' + 'x'.repeat(100), 20)).toBe('Hi from [email] xxxx…');
   });
 });

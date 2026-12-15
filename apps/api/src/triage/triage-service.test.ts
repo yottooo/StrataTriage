@@ -5,7 +5,7 @@ import { findScripted } from '../llm/fixtures';
 import type { Logger } from '../lib/model-call-logger';
 import { CLASSIFY_INSTRUCTIONS, DRAFT_INSTRUCTIONS, SUMMARY_INSTRUCTIONS } from './prompt';
 import { WARNINGS } from './sanity';
-import { createTriageService, type TriageEvent, type TriageServiceDeps } from './triage-service';
+import { MAX_OUTPUT_TOKENS, createTriageService, type TriageEvent, type TriageServiceDeps } from './triage-service';
 
 const sample = (id: string): TicketInput => {
   const found = SAMPLE_TICKETS.find((s) => s.id === id);
@@ -78,13 +78,14 @@ describe('triage service (mock model through the AI SDK)', () => {
     const { service, model } = setup();
     await run(service, OUTAGE);
 
-    type Call = { prompt: { role: string; content: unknown }[]; temperature?: number };
+    type Call = { prompt: { role: string; content: unknown }[]; temperature?: number; maxOutputTokens?: number };
     const { doGenerateCalls, doStreamCalls } = model as unknown as { doGenerateCalls: Call[]; doStreamCalls: Call[] };
     const [classify, summary, draft] = [doGenerateCalls[0], doStreamCalls[0], doStreamCalls[1]];
     const system = (call: Call | undefined) => call?.prompt.find((m) => m.role === 'system')?.content;
 
     expect(system(classify)).toBe(CLASSIFY_INSTRUCTIONS);
     expect(classify?.temperature).toBe(0);
+    expect([classify, summary, draft].map((call) => call?.maxOutputTokens)).toEqual(Array(3).fill(MAX_OUTPUT_TOKENS));
     expect(system(summary)).toBe(SUMMARY_INSTRUCTIONS);
     expect(system(draft)).toBe(DRAFT_INSTRUCTIONS);
 

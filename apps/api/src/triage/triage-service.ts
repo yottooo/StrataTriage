@@ -45,6 +45,13 @@ export interface TriageService {
 /** Classify attempts: the first one plus one retry with validation feedback. */
 export const MAX_CLASSIFY_ATTEMPTS = 2;
 
+/**
+ * Output cap for every model call, so a runaway answer cannot run up cost until the timeout.
+ * Generous on purpose: reasoning models (gpt-oss on Groq) count their reasoning in it, and a real
+ * answer is a few hundred tokens. A call that hits it ends as a typed error (finish reason "length").
+ */
+export const MAX_OUTPUT_TOKENS = 2048;
+
 /** Labels should be repeatable, so classification is not sampled. */
 const CLASSIFY_TEMPERATURE = 0;
 
@@ -127,6 +134,7 @@ export function createTriageService(deps: TriageServiceDeps): TriageService {
           temperature: CLASSIFY_TEMPERATURE,
           abortSignal: callCtx.signal,
           maxRetries,
+          maxOutputTokens: MAX_OUTPUT_TOKENS,
         });
         callCtx.setUsage(result.usage);
         const parsed = parseMetadata(result.text);
@@ -162,6 +170,7 @@ export function createTriageService(deps: TriageServiceDeps): TriageService {
         temperature: 0.3,
         abortSignal: callCtx.signal,
         maxRetries,
+        maxOutputTokens: MAX_OUTPUT_TOKENS,
         // Errors are read from fullStream below; this only stops the SDK's default console logging.
         onError: () => {},
       });

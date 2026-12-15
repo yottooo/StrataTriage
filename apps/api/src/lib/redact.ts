@@ -15,9 +15,3 @@ const RULES: ReadonlyArray<[RegExp, string]> = [
 export function redact(text: string): string {
   return RULES.reduce((acc, [pattern, replacement]) => acc.replace(pattern, replacement), text);
 }
-
-/** A short, redacted preview: enough to recognise a ticket in the logs, never the whole body. */
-export function preview(text: string, max = 60): string {
-  const clean = redact(text).replace(/\s+/g, ' ').trim();
-  return clean.length > max ? `${clean.slice(0, max)}…` : clean;
-}

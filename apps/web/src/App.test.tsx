@@ -75,6 +75,17 @@ describe('App', () => {
     expect(within(sidebar).getByText('Confirmed')).toBeInTheDocument();
   });
 
+  it('does not let the agent confirm an empty reply', async () => {
+    const user = setup();
+    await submitSample(user, 'Billing');
+    const confirm = await screen.findByRole('button', { name: /confirm reply/i }, { timeout: 5000 });
+
+    await user.clear(screen.getByLabelText('Draft reply'));
+    expect(confirm).toBeDisabled();
+    await user.type(screen.getByLabelText('Draft reply'), '   ');
+    expect(confirm).toBeDisabled();
+  });
+
   it('shows the human-review banner for a prompt-injection ticket', async () => {
     const user = setup();
     await submitSample(user, 'Prompt injection');
